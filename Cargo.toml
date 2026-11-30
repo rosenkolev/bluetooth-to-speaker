@@ -25,6 +25,8 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 socket2 = { version = "0.6", features = ["all"] }
 log = "0.4"
 env_logger = { version = "0.11", default-features = false }
+# Peer protocol shared with gateways such as bluetooth-to-hdmi-cec.
+peerlink = { git = "https://github.com/rosenkolev/bluetooth-to-hdmi-cec", branch = "main" }
 
 [profile.release]
 opt-level = "s"

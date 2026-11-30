@@ -33,6 +33,10 @@ pub struct Config {
     pub http_port: u16,
     pub mqtt: MqttConfig,
     pub dlna: DlnaConfig,
+    /// Pairing agent: "default", or "passive" when another service on this host owns pairing.
+    pub pairing_agent: String,
+    /// Linked gateways (bluetooth-to-hdmi-cec) and the rules for them.
+    pub links: Vec<crate::link::Link>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -104,6 +108,8 @@ impl Default for Config {
             http_port: 8780,
             mqtt: MqttConfig::default(),
             dlna: DlnaConfig::default(),
+            pairing_agent: "default".into(),
+            links: Vec::new(),
         }
     }
 }

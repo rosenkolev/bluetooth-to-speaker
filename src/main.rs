@@ -10,6 +10,7 @@ mod checks;
 mod config;
 mod dlna;
 mod group;
+mod link;
 mod mqtt;
 mod net;
 mod output;
@@ -45,6 +46,7 @@ fn main() {
         tokio::spawn(bluez::run(app.clone(), bt_rx));
         tokio::spawn(web::run(app.clone()));
         tokio::spawn(mqtt::run(app.clone()));
+        tokio::spawn(link::run(app.clone()));
         tokio::spawn(checks::run(app.clone()));
         if cfg.dlna.enabled {
             tokio::spawn(ssdp::run(app.clone()));
