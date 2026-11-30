@@ -198,6 +198,29 @@ actions:
       entity_id: switch.bluetooth_speaker_output_audio_jack
 ```
 
+## Linked devices (TV and receiver)
+
+With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) on the
+same MQTT broker, the web UI shows **Linked devices**, built from what its TV and receiver
+can do:
+
+- **When playback starts:** turn devices on, take the sound from this board (the TV stays
+  off), switch the HDMI source.
+- **When idle:** put everything back as it was, turn those devices off, or do nothing. "Put
+  back" restores only what is still as the speaker left it: an input someone switched by hand
+  stays.
+- **When the phone disconnects:** turn devices off.
+- **Remote keys:** play, pause, next and previous on the TV remote control the phone.
+- **TV volume keys:** change the speaker volume (needs the gateway's virtual audio system).
+
+The rules are kept in `links` in `config.json`. On a host where both apps run, the speaker
+pairs phones; bluetooth-to-hdmi-cec notices it and steps back by itself. Keep the speaker's
+`pairing_agent` at `default`.
+
+The speaker announces itself at `peerlink/bt2speaker_<id>` and publishes `playback`
+(`idle`, `playing`, `paused`) in its state and as events on
+`bluetooth-to-speaker/bt2speaker_<id>/event`.
+
 ## Home Assistant add-on
 
 On Home Assistant OS, add this repository in **Settings > Add-ons > Add-on store > ⋮ >

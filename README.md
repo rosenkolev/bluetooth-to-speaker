@@ -22,6 +22,9 @@ too. It runs as one small container: about 6 MB of memory.
 - **Home Assistant.** A DLNA media player for TTS, the media browser and Music Assistant,
   plus MQTT entities for pairing, outputs and volumes. When Home Assistant speaks, the phone
   pauses and resumes afterwards.
+- **TV and receiver.** With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec)
+  on the same MQTT broker, the receiver turns on when a phone plays and goes back to how it
+  was when it stops. TV remote keys control playback, TV volume keys the volume.
 - **Web UI** for everything, on port 8780.
 - **Gentle on Wi-Fi.** Low radio use, for boards where Wi-Fi and Bluetooth share one chip.
 - **No host changes.** Uses the host's BlueZ over D-Bus. No privileged mode.

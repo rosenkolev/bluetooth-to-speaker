@@ -29,6 +29,7 @@ pub async fn run(app: Arc<App>) {
         .route("/api/media/{action}", post(media))
         .route("/api/devices/{addr}/{action}", post(device))
         .route("/api/checks", post(run_checks))
+        .route("/api/links", get(links).put(put_links))
         .layer(axum::middleware::from_fn(same_site_only))
         .with_state(app.clone());
     let router = if app.cfg().dlna.enabled { router.merge(crate::dlna::router(app.clone())) } else { router };
@@ -98,6 +99,8 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
     }
     new.sanitize();
     let old = app.cfg();
+    // Links have their own endpoint; a settings page loaded earlier must not overwrite them.
+    new.links = old.links.clone();
     if new.mqtt.password == "********" {
         new.mqtt.password = old.mqtt.password.clone();
     }
@@ -122,6 +125,22 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
     app.save_config();
     app.notify();
     Json(serde_json::json!({ "ok": true, "restart_needed": restart_needed })).into_response()
+}
+
+/// Linked gateways and the rules for them.
+async fn links(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
+    let gateways: Vec<crate::link::Gateway> = app.gateways.lock().unwrap().values().cloned().collect();
+    Json(serde_json::json!({ "links": app.cfg().links, "gateways": gateways }))
+}
+
+async fn put_links(State(app): State<Arc<App>>, Json(links): Json<Vec<crate::link::Link>>) -> StatusCode {
+    if links.iter().any(|l| !peerlink::valid_node(&l.gateway)) {
+        return StatusCode::BAD_REQUEST;
+    }
+    app.cfg.write().unwrap().links = links;
+    app.save_config();
+    app.notify();
+    StatusCode::NO_CONTENT
 }
 
 /// "Check again": run the setup checks now.

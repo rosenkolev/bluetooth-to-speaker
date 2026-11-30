@@ -125,6 +125,10 @@ pub struct App {
     /// Outputs kept open (playing silence) between streams, with their parking number.
     parked: Mutex<Option<(u64, crate::group::OutputGroup)>>,
     park_seq: AtomicU64,
+    /// Gateways found on the peer channel (see `link`).
+    pub gateways: Mutex<crate::link::Gateways>,
+    /// MQTT client and base topic, once connected.
+    pub mqtt: Mutex<Option<(rumqttc::AsyncClient, String)>>,
 }
 
 /// Main volume 0..100 to the AVRCP absolute volume 0..127, and back. Rounded so that
@@ -166,6 +170,8 @@ impl App {
             check_now: tokio::sync::Notify::new(),
             parked: Mutex::new(None),
             park_seq: AtomicU64::new(0),
+            gateways: Mutex::new(Default::default()),
+            mqtt: Mutex::new(None),
         });
         (app, bt_rx)
     }
@@ -443,6 +449,7 @@ impl App {
         let cfg = self.cfg();
         serde_json::json!({
             "name": cfg.name,
+            "playback": crate::link::playback(self),
             "volume": self.volume(),
             "source": self.output.current(),
             "pairing_secs_left": self.pairing_secs_left(),

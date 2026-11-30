@@ -330,8 +330,15 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
     let agent_path = ObjectPath::try_from(AGENT_PATH)?;
     call(&conn, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", &(agent_path.clone(), "NoInputNoOutput"))
         .await?;
-    if let Err(e) = call(&conn, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", &(agent_path,)).await {
-        log::warn!("could not become default agent: {e}");
+    // "passive": another program on this host is the default pairing agent and pairs
+    // phones. bluetooth-to-hdmi-cec steps back by itself, so the speaker normally stays
+    // "default".
+    if cfg.pairing_agent != "passive" {
+        if let Err(e) =
+            call(&conn, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", &(agent_path,)).await
+        {
+            log::warn!("could not become default agent: {e}");
+        }
     }
 
     log::info!("bluez ready: adapter {adapter} ({address}), name \"{}\"", cfg.name);
