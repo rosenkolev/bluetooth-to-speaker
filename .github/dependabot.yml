@@ -1,30 +1,29 @@
 version: 2
+# Security fixes only. Routine version bumps are off (open-pull-requests-limit: 0);
+# Dependabot security updates still open PRs when a RustSec/GitHub advisory hits a dependency.
+# Needs "Dependabot security updates" enabled in the repository's Code security settings.
 updates:
+  # Runtime code: everything in Cargo.toml ships in the binary.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
-      cargo:
+      cargo-security:
+        applies-to: security-updates
         patterns: ["*"]
-        update-types: [patch]
     ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-minor"]
       # symphonia 0.6 rewrote its decoding API; it needs its own port and a playback test.
       - dependency-name: symphonia
         versions: [">=0.6"]
+
+  # Workflow actions (checkout, hadolint, markdownlint, cspell, ...) only run in CI.
+  # Ignore them for security updates too, so they never open PRs.
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 0
     ignore:
       - dependency-name: "*"
-        update-types: ["version-update:semver-minor"]
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-minor"]
