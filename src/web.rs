@@ -99,6 +99,8 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
     }
     new.sanitize();
     let old = app.cfg();
+    // Links have their own endpoint; a settings page loaded earlier must not overwrite them.
+    new.links = old.links.clone();
     if new.mqtt.password == "********" {
         new.mqtt.password = old.mqtt.password.clone();
     }

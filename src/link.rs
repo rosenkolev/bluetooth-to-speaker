@@ -8,8 +8,14 @@ use peerlink::{Action, Command, Info, Reply, Role, Target};
 use rumqttc::{AsyncClient, QoS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Increases on every playback change: a delayed command fires only if nothing changed.
+static PLAYBACK_CHANGES: AtomicU64 = AtomicU64::new(0);
+/// Volume before the TV mute key, restored by the next press (0: not muted).
+static VOLUME_BEFORE_MUTE: AtomicU8 = AtomicU8::new(0);
 
 /// One linked gateway and what the speaker does with it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -17,6 +23,7 @@ use std::time::Duration;
 pub struct Link {
     /// Gateway node, e.g. `bt2cec_ab12cd34`.
     pub gateway: String,
+    #[serde(deserialize_with = "lenient")]
     pub rules: Vec<Rule>,
     /// TV remote keys that control playback.
     pub remote_keys: Option<RemoteKeys>,
@@ -48,6 +55,26 @@ fn any() -> String {
     "any".into()
 }
 
+/// A list where entries that do not parse (a typo, a newer version) are dropped with a
+/// warning, so one bad rule never makes the whole config.json unreadable.
+pub fn lenient<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|v| match serde_json::from_value(v.clone()) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                log::warn!("links: ignored {v} ({e})");
+                None
+            }
+        })
+        .collect())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RemoteKeys {
     pub device: String,
@@ -71,12 +98,17 @@ pub fn node(app: &App) -> String {
     format!("bt2speaker_{}", &app.uid[..8])
 }
 
-/// idle, playing or paused.
+/// idle, playing or paused. A paused DLNA stream keeps the output but counts as paused.
 pub fn playback(app: &App) -> &'static str {
-    if app.output.current() != Source::Idle {
+    let source = app.output.current();
+    let st = app.status.lock().unwrap();
+    if source == Source::Network {
+        let paused = st.network.as_ref().is_some_and(|n| n.state == "PAUSED_PLAYBACK");
+        return if paused { "paused" } else { "playing" };
+    }
+    if source != Source::Idle {
         return "playing";
     }
-    let st = app.status.lock().unwrap();
     if st.track.status == "paused" && st.devices.iter().any(|d| d.connected) {
         "paused"
     } else {
@@ -122,7 +154,16 @@ pub fn on_publish(app: &Arc<App>, client: &AsyncClient, topic: &str, payload: &[
     let mut gateways = app.gateways.lock().unwrap();
     let Some(g) = gateways.get_mut(&gateway) else { return true };
     match rest.as_str() {
-        "availability" => g.online = payload == b"online",
+        "availability" => {
+            let came_online = !g.online && payload == b"online";
+            g.online = payload == b"online";
+            if came_online {
+                drop(gateways);
+                report_volume(app, app.volume()); // its virtual audio system starts at a default
+                app.notify();
+                return true;
+            }
+        }
         "devices" => g.devices = serde_json::from_slice(payload).ok(),
         "state" => g.state = serde_json::from_slice(payload).ok(),
         "event" => {
@@ -158,28 +199,44 @@ fn on_info(app: &App, client: &AsyncClient, peer: &str, payload: &[u8]) {
         return app.notify();
     }
     let Ok(info) = serde_json::from_slice::<Info>(payload) else { return };
-    if info.role != Role::Gateway || info.peer_api != peerlink::PEER_API || info.node != peer {
+    let own_base = app.mqtt.lock().unwrap().as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+    if info.role != Role::Gateway
+        || info.peer_api != peerlink::PEER_API
+        || info.node != peer
+        || !safe_base(&info.base, &own_base)
+    {
         return;
     }
-    let subscribe = !app.gateways.lock().unwrap().contains_key(peer);
+    // Every time, also after a reconnect: a clean MQTT session forgets the subscriptions.
     let topics: Vec<String> = ["availability", "devices", "state", "event"]
         .iter()
         .map(|t| format!("{}/{t}", info.base))
         .chain(std::iter::once(peerlink::reply_topic(&info.base, &node(app))))
         .collect();
-    app.gateways
-        .lock()
-        .unwrap()
-        .insert(peer.into(), Gateway { info, online: false, devices: None, state: None, last_error: None });
-    if subscribe {
-        let client = client.clone();
-        tokio::spawn(async move {
-            for t in topics {
-                let _ = client.subscribe(t, QoS::AtLeastOnce).await;
+    {
+        let mut gateways = app.gateways.lock().unwrap();
+        match gateways.get_mut(peer) {
+            Some(g) => g.info = info, // keep the catalog and state it already sent
+            None => {
+                gateways
+                    .insert(peer.into(), Gateway { info, online: false, devices: None, state: None, last_error: None });
             }
-        });
+        }
     }
+    let client = client.clone();
+    tokio::spawn(async move {
+        for t in topics {
+            let _ = client.subscribe(t, QoS::AtLeastOnce).await;
+        }
+    });
     app.notify();
+}
+
+/// A gateway's base topic must be a plain topic that cannot overlap the speaker's own.
+fn safe_base(base: &str, own: &str) -> bool {
+    let plain = !base.is_empty() && !base.contains(['+', '#']) && !base.starts_with('/') && !base.ends_with('/');
+    let overlaps = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+    plain && (own.is_empty() || !(overlaps(base, own) || overlaps(own, base)))
 }
 
 /// Remote keys control playback; volume keys change the volume. Only while something plays
@@ -195,13 +252,22 @@ fn on_event(app: &App, gateway: &str, e: &peerlink::Event) {
         match key.as_str() {
             "volume_up" => app.set_volume(v.saturating_add(5).min(100), false),
             "volume_down" => app.set_volume(v.saturating_sub(5), false),
-            "mute" => app.set_volume(0, false),
+            // Mute toggles: the next press brings the old level back.
+            "mute" => match VOLUME_BEFORE_MUTE.swap(0, Ordering::Relaxed) {
+                0 if v > 0 => {
+                    VOLUME_BEFORE_MUTE.store(v, Ordering::Relaxed);
+                    app.set_volume(0, false);
+                }
+                0 => {}
+                before => app.set_volume(before, false),
+            },
             _ => {}
         }
         return;
     }
     let wanted = link.remote_keys.as_ref().is_some_and(|r| &r.device == device && r.keys.contains(key));
-    if !wanted || playback(app) == "idle" {
+    // Media keys reach the phone; DLNA playback has its own controller.
+    if !wanted || playback(app) == "idle" || app.output.current() == Source::Network {
         return;
     }
     let action = match key.as_str() {
@@ -228,6 +294,7 @@ pub async fn run(app: Arc<App>) {
         }
         let mut events = Vec::new();
         if playback != last_playback {
+            PLAYBACK_CHANGES.fetch_add(1, Ordering::Relaxed);
             events.push(("playback", serde_json::json!(playback)));
             if playback == "playing" {
                 fire(&app, "playing", Some(source));
@@ -310,17 +377,18 @@ fn id() -> String {
     )
 }
 
-/// Publish a command to a gateway, after `delay_secs` if playback is still idle then.
+/// Publish a command to a gateway, after `delay_secs` if playback did not change meanwhile
+/// (pause, play, pause again restarts the wait).
 fn send(app: &Arc<App>, gateway: &str, cmd: Command, delay_secs: u64) {
     let Some((client, _)) = app.mqtt.lock().unwrap().clone() else { return };
     let Some(base) = app.gateways.lock().unwrap().get(gateway).map(|g| g.info.base.clone()) else {
         return log::debug!("link {gateway}: gateway not found");
     };
-    let app = app.clone();
+    let changes = PLAYBACK_CHANGES.load(Ordering::Relaxed);
     tokio::spawn(async move {
         if delay_secs > 0 {
             tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-            if playback(&app) == "playing" {
+            if PLAYBACK_CHANGES.load(Ordering::Relaxed) != changes {
                 return;
             }
         }
@@ -343,5 +411,23 @@ mod tests {
         assert_eq!(link.rules[0].source, "any");
         assert_eq!(link.rules[1].action, Action::SessionEnd);
         assert_eq!(serde_json::from_str::<Link>(&serde_json::to_string(&link).unwrap()).unwrap(), link);
+    }
+
+    #[test]
+    fn a_bad_rule_is_dropped_not_the_config() {
+        let text =
+            r#"{"gateway":"g","rules":[{"when":"playing","action":"teleport"},{"when":"idle","action":"apply"}]}"#;
+        let link: Link = serde_json::from_str(text).unwrap();
+        assert_eq!(link.rules.len(), 1);
+    }
+
+    #[test]
+    fn gateway_base_topics() {
+        let own = "bluetooth-to-speaker/bt2speaker_1";
+        assert!(safe_base("bluetooth-to-hdmi-cec/bt2cec_1", own));
+        assert!(!safe_base("", own));
+        assert!(!safe_base("#", own));
+        assert!(!safe_base("bluetooth-to-speaker", own));
+        assert!(!safe_base("bluetooth-to-speaker/bt2speaker_1/cmd", own));
     }
 }

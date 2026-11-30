@@ -213,8 +213,9 @@ can do:
 - **Remote keys:** play, pause, next and previous on the TV remote control the phone.
 - **TV volume keys:** change the speaker volume (needs the gateway's virtual audio system).
 
-The rules are kept in `links` in `config.json`. On a host where both apps run, set
-`pairing_agent` to `passive` on one of them, so only one pairs phones.
+The rules are kept in `links` in `config.json`. On a host where both apps run, the speaker
+pairs phones; bluetooth-to-hdmi-cec notices it and steps back by itself. Keep the speaker's
+`pairing_agent` at `default`.
 
 The speaker announces itself at `peerlink/bt2speaker_<id>` and publishes `playback`
 (`idle`, `playing`, `paused`) in its state and as events on

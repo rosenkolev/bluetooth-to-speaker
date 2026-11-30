@@ -21,7 +21,7 @@ Environment variables override them at start-up.
 | `restore_default_volumes` | `true` | Reset output volumes to their defaults when playback starts after 5 minutes of silence |
 | `http_port` | `8780` | Port of the web UI, the API and the DLNA player |
 | `dlna.enabled` | `true` | DLNA player for Home Assistant and Music Assistant |
-| `pairing_agent` | `default` | `passive`: another service on this host pairs phones (see [Linked devices](home-assistant.md#linked-devices-tv-and-receiver)) |
+| `pairing_agent` | `default` | `passive`: another program on this host is the default pairing agent. Not needed for bluetooth-to-hdmi-cec, which steps back by itself (see [Linked devices](home-assistant.md#linked-devices-tv-and-receiver)) |
 | `links` | `[]` | Linked gateways and their rules; set in the web UI under **Linked devices** |
 | `mqtt.enabled` | `false` | Home Assistant entities over MQTT |
 | `mqtt.host`, `mqtt.port` | `localhost`, `1883` | MQTT broker |
