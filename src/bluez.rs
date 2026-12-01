@@ -232,6 +232,10 @@ struct Session<'a> {
     known: std::collections::HashSet<String>,
     /// A2DP sink transports that just appeared, to tell ours from another program's.
     new_transports: Vec<(String, std::time::Instant)>,
+    /// Set when BlueZ dropped our registrations: the adapter was removed and added again
+    /// (a controller reset, or Home Assistant recovering its Bluetooth adapter) or BlueZ
+    /// released the endpoint. The session then starts over and registers again.
+    restart: Option<&'static str>,
 }
 
 async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first: bool) -> zbus::Result<()> {
@@ -358,6 +362,7 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
         switched_away: HashMap::new(),
         known: Default::default(),
         new_transports: Vec::new(),
+        restart: None,
     };
     sess.refresh_devices().await;
     sess.connected =
@@ -397,6 +402,10 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
             Some(ev) = ep_rx.recv() => sess.on_endpoint(ev).await,
             Some(cmd) = rx.recv() => sess.on_cmd(cmd).await,
             _ = tick.tick() => sess.on_tick().await,
+        }
+        if let Some(why) = sess.restart.take() {
+            log::warn!("bluez: {why}; registering again");
+            return Ok(());
         }
     }
 }
@@ -518,6 +527,10 @@ impl Session<'_> {
             "InterfacesAdded" => {
                 type Added = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>);
                 let Ok((obj, ifaces)) = msg.body().deserialize::<Added>() else { return };
+                if obj.as_str() == self.adapter && ifaces.contains_key(IF_ADAPTER) {
+                    self.restart = Some("the Bluetooth adapter was added again");
+                    return;
+                }
                 // An A2DP sink stream. Ours gets SetConfiguration right after; if not, another
                 // program on the host took it (checked in on_tick).
                 if ifaces.get(IF_TRANSPORT).and_then(|t| t.get("UUID")).and_then(v_str).as_deref()
@@ -531,7 +544,11 @@ impl Session<'_> {
                 }
             }
             "InterfacesRemoved" => {
-                let Ok((obj, _)) = msg.body().deserialize::<(OwnedObjectPath, Vec<String>)>() else { return };
+                let Ok((obj, ifaces)) = msg.body().deserialize::<(OwnedObjectPath, Vec<String>)>() else { return };
+                if obj.as_str() == self.adapter && ifaces.iter().any(|i| i == IF_ADAPTER) {
+                    self.restart = Some("the Bluetooth adapter was removed");
+                    return;
+                }
                 if self.known.contains(&addr_of(obj.as_str())) {
                     self.refresh_devices().await;
                 }
@@ -570,6 +587,7 @@ impl Session<'_> {
                     }
                 }
                 self.transports.clear();
+                self.restart = Some("BlueZ released the audio endpoint");
             }
         }
     }
