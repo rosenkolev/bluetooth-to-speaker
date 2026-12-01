@@ -65,11 +65,11 @@ details summary{cursor:pointer;color:var(--mute)}
     <ul id="devices" style="margin-top:8px"></ul>
   </div>
 
-  <div class="card" id="linkcard" hidden>
+  <div class="card" id="linkCard" hidden>
     <h2>Linked devices</h2>
     <div class="sub">TV and receiver through bluetooth-to-hdmi-cec on the same MQTT broker.</div>
     <div id="links"></div>
-    <div class="row" style="margin-top:14px"><button class="primary" onclick="saveLinks()">Save</button><span class="sub" id="lsaved"></span></div>
+    <div class="row" style="margin-top:14px"><button class="primary" onclick="saveLinks()">Save</button><span class="sub" id="linksSaved"></span></div>
   </div>
 
   <div class="card">
@@ -213,7 +213,7 @@ async function loadLinks(){
   linkKey=key;linkData=d;renderLinks();
 }
 function renderLinks(){
-  const gws=linkData.gateways;$('linkcard').hidden=!gws.length;
+  const gws=linkData.gateways;$('linkCard').hidden=!gws.length;
   $('links').innerHTML=gws.map(g=>{
     const l=linkData.links.find(x=>x.gateway===g.info.node)||{rules:[]};
     const devs=((g.devices||{}).devices||[]);
@@ -279,7 +279,7 @@ async function saveLinks(){
       volume_keys:volume?'board_audio':null};
   });
   const r=await api('links',{method:'PUT',body:JSON.stringify([...kept,...links])});
-  $('lsaved').textContent=r.ok?'Saved.':'Not saved.';setTimeout(()=>$('lsaved').textContent='',4000);
+  $('linksSaved').textContent=r.ok?'Saved.':'Not saved.';setTimeout(()=>$('linksSaved').textContent='',4000);
   linkKey='';await loadLinks();
 }
 loadCfg();refresh();loadLinks();setInterval(refresh,1500);setInterval(loadLinks,5000);
