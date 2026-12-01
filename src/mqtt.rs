@@ -2,9 +2,10 @@
 
 use crate::app::{App, BtCmd};
 use crate::checks::{Level, Problem};
+use crate::config::Config;
 use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS};
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub async fn run(app: Arc<App>) {
@@ -45,15 +46,15 @@ pub async fn run(app: Arc<App>) {
         tokio::spawn(async move {
             let mut rx = app.changed.subscribe();
             let mut last = String::new();
-            let mut gen = app.outputs_gen.load(std::sync::atomic::Ordering::Relaxed);
+            let mut shape = discovery_shape(&app);
             loop {
                 if rx.changed().await.is_err() {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                let g = app.outputs_gen.load(std::sync::atomic::Ordering::Relaxed);
-                if g != gen {
-                    gen = g;
+                let now = discovery_shape(&app);
+                if now != shape {
+                    shape = now;
                     publish_discovery(&app, &client, &prefix, &node, &base).await;
                 }
                 let payload = state_json(&app);
@@ -100,6 +101,10 @@ pub async fn run(app: Arc<App>) {
                     }
                     continue;
                 }
+                if let Some(key) = cmd.strip_prefix("setting/") {
+                    apply_setting(&app, key, &payload);
+                    continue;
+                }
                 if let Some(id) = cmd.strip_prefix("output/") {
                     let device =
                         app.cfg().outputs.iter().find(|o| output_id(&o.device) == id).map(|o| o.device.clone());
@@ -124,10 +129,33 @@ pub async fn run(app: Arc<App>) {
                             let _ = app.bt_tx.send(BtCmd::Media(payload));
                         }
                     }
+                    "pair_cancel" => {
+                        let _ = app.bt_tx.send(BtCmd::ClosePairing);
+                    }
                     "disconnect" => {
                         let active = app.status.lock().unwrap().active_device.clone();
                         if let Some(a) = active {
                             let _ = app.bt_tx.send(BtCmd::Disconnect(a));
+                        }
+                    }
+                    "restore_volumes" => {
+                        app.restore_default_volumes();
+                        app.save_config();
+                    }
+                    "checks" => app.check_now.notify_one(),
+                    "phone_select" => {
+                        if let Some((address, _)) = phones(&app).into_iter().find(|(_, label)| *label == payload) {
+                            *SELECTED.lock().unwrap() = Some(address);
+                        }
+                        app.notify(); // echo the state, also when the choice was not found
+                    }
+                    "phone_connect" | "phone_play" | "phone_forget" => {
+                        if let Some((address, _)) = selected(&app) {
+                            let _ = app.bt_tx.send(match cmd {
+                                "phone_connect" => BtCmd::Connect(address),
+                                "phone_play" => BtCmd::Resume(address),
+                                _ => BtCmd::Remove(address),
+                            });
                         }
                     }
                     _ => {}
@@ -220,6 +248,15 @@ fn state_json(app: &App) -> String {
     // Problems that need the user (info-level hints stay in the web UI).
     let problems: Vec<String> =
         app.problems().into_iter().filter(|p| p.level != Level::Info).map(|p| p.title).collect();
+    let mut cfg = app.cfg();
+    let mut settings = serde_json::Map::new();
+    for (key, ..) in FLAGS {
+        let on = flag(&mut cfg, key).map(|f| *f).unwrap_or_default();
+        settings.insert(key.into(), json!(if on { "ON" } else { "OFF" }));
+    }
+    for (key, ..) in NUMBERS {
+        settings.insert(key.into(), json!(number(&cfg, key)));
+    }
     json!({
         "problem": problems.first().cloned().unwrap_or_else(|| "none".into()),
         "problems": problems,
@@ -231,8 +268,114 @@ fn state_json(app: &App) -> String {
         "pairing": app.pairing_open(),
         "outputs": outputs,
         "output_volumes": output_volumes,
+        "phone_selected": selected(app).map(|(_, label)| label).unwrap_or_else(|| "none".into()),
+        "name": cfg.name,
+        "settings": settings,
     })
     .to_string()
+}
+
+/// Phone chosen in the "Phone" select (Bluetooth address).
+static SELECTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Paired phones as (address, label). A name that is empty or used twice gets the address.
+fn phones(app: &App) -> Vec<(String, String)> {
+    let devices = app.status.lock().unwrap().devices.clone();
+    devices
+        .iter()
+        .map(|d| {
+            let twin = devices.iter().filter(|o| o.name == d.name).count() > 1;
+            let label = if d.name.trim().is_empty() || twin {
+                format!("{} ({})", d.name.trim(), d.address)
+            } else {
+                d.name.clone()
+            };
+            (d.address.clone(), label.trim().to_string())
+        })
+        .collect()
+}
+
+/// The phone the phone buttons act on: the one picked while still paired, else the one
+/// playing or connected, else the first.
+fn selected(app: &App) -> Option<(String, String)> {
+    let list = phones(app);
+    let picked = SELECTED.lock().unwrap().clone();
+    let active = {
+        let st = app.status.lock().unwrap();
+        st.active_device.clone().or_else(|| st.devices.iter().find(|d| d.connected).map(|d| d.address.clone()))
+    };
+    [picked, active]
+        .into_iter()
+        .flatten()
+        .find_map(|a| list.iter().find(|(x, _)| *x == a).cloned())
+        .or_else(|| list.first().cloned())
+}
+
+/// What the discovery messages depend on; a change publishes them again.
+fn discovery_shape(app: &App) -> (u64, String, Vec<(String, String)>) {
+    (app.outputs_gen.load(std::sync::atomic::Ordering::Relaxed), app.cfg().name, phones(app))
+}
+
+/// Settings that apply at once, as switches: (key, label, icon).
+const FLAGS: [(&str, &str, &str); 4] = [
+    ("multipoint", "Two phones at once", "mdi:cellphone-link"),
+    ("reconnect_on_start", "Reconnect last phone at start", "mdi:bluetooth-connect"),
+    ("resume_bluetooth", "Resume phone after network playback", "mdi:play-circle-outline"),
+    ("restore_default_volumes", "Restore output volumes after a long pause", "mdi:volume-source"),
+];
+
+/// Settings that apply at once, as numbers: (key, label, min, max, step, unit, icon).
+const NUMBERS: [(&str, &str, u32, u32, u32, &str, &str); 3] = [
+    ("max_volume", "Maximum volume", 1, 100, 1, "%", "mdi:volume-plus"),
+    ("pairing_window_secs", "Pairing window", 10, 600, 10, "s", "mdi:timer-outline"),
+    ("latency_ms", "Output buffer", 40, 1000, 10, "ms", "mdi:timer-sand"),
+];
+
+fn flag<'a>(c: &'a mut Config, key: &str) -> Option<&'a mut bool> {
+    match key {
+        "multipoint" => Some(&mut c.multipoint),
+        "reconnect_on_start" => Some(&mut c.reconnect_on_start),
+        "resume_bluetooth" => Some(&mut c.resume_bluetooth),
+        "restore_default_volumes" => Some(&mut c.restore_default_volumes),
+        _ => None,
+    }
+}
+
+fn number(c: &Config, key: &str) -> Option<u64> {
+    match key {
+        "max_volume" => Some(c.max_volume.into()),
+        "pairing_window_secs" => Some(c.pairing_window_secs),
+        "latency_ms" => Some(c.latency_ms.into()),
+        _ => None,
+    }
+}
+
+/// A setting changed in Home Assistant: name, a switch or a number. Saved like the web UI does.
+fn apply_setting(app: &App, key: &str, payload: &str) {
+    let mut c = app.cfg.write().unwrap();
+    let old_name = c.name.clone();
+    let value = payload.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.round().max(0.0) as u64);
+    match (key, value) {
+        ("name", _) => c.name = payload.to_string(),
+        ("max_volume", Some(v)) => c.max_volume = v.min(100) as u8,
+        ("pairing_window_secs", Some(v)) => c.pairing_window_secs = v,
+        ("latency_ms", Some(v)) => c.latency_ms = v.min(u32::MAX.into()) as u32,
+        _ => match flag(&mut c, key) {
+            Some(f) => *f = payload.eq_ignore_ascii_case("ON"),
+            None => return,
+        },
+    }
+    c.sanitize();
+    let renamed = (c.name != old_name).then(|| c.name.clone());
+    drop(c);
+    if let Some(name) = renamed {
+        let _ = app.bt_tx.send(BtCmd::Rename(name));
+    }
+    if key == "max_volume" {
+        app.set_volume(app.volume(), false); // within the new maximum
+    }
+    app.save_config();
+    app.notify();
 }
 
 /// MQTT-safe id for an ALSA device name.
@@ -327,6 +470,79 @@ async fn publish_discovery(app: &App, client: &AsyncClient, prefix: &str, node: 
     e["command_topic"] = json!(format!("{base}/cmd/disconnect"));
     e["icon"] = json!("mdi:bluetooth-off");
     entities.push(("button", "disconnect", e));
+
+    for (id, label, icon, category) in [
+        ("pair_cancel", "Stop pairing", "mdi:bluetooth-off", None),
+        ("restore_volumes", "Restore output volumes", "mdi:volume-source", Some("config")),
+        ("checks", "Check setup again", "mdi:refresh", Some("diagnostic")),
+    ] {
+        let mut e = common(id, label);
+        e["command_topic"] = json!(format!("{base}/cmd/{id}"));
+        e["icon"] = json!(icon);
+        if let Some(c) = category {
+            e["entity_category"] = json!(c);
+        }
+        entities.push(("button", id, e));
+    }
+
+    // Paired phones: pick one, then connect, play or forget it.
+    let labels: Vec<String> = phones(app).into_iter().map(|(_, label)| label).collect();
+    let mut e = common("phone_select", "Phone");
+    e["command_topic"] = json!(format!("{base}/cmd/phone_select"));
+    e["state_topic"] = json!(state);
+    e["value_template"] = json!("{{ value_json.phone_selected }}");
+    e["options"] = json!(if labels.is_empty() { vec!["none".to_string()] } else { labels });
+    e["icon"] = json!("mdi:cellphone-cog");
+    entities.push(("select", "phone_select", e));
+    for (id, label, icon) in [
+        ("phone_connect", "Connect phone", "mdi:bluetooth-connect"),
+        ("phone_play", "Play from phone", "mdi:cellphone-play"),
+        ("phone_forget", "Forget phone", "mdi:delete-outline"),
+    ] {
+        let mut e = common(id, label);
+        e["command_topic"] = json!(format!("{base}/cmd/{id}"));
+        e["icon"] = json!(icon);
+        entities.push(("button", id, e));
+    }
+
+    // Settings that apply without a restart.
+    let mut settings: Vec<(&str, String, serde_json::Value)> = Vec::new();
+    let mut e = common("setting_name", "Bluetooth name");
+    e["command_topic"] = json!(format!("{base}/cmd/setting/name"));
+    e["state_topic"] = json!(state);
+    e["value_template"] = json!("{{ value_json.name }}");
+    e["min"] = json!(1);
+    e["max"] = json!(248);
+    e["icon"] = json!("mdi:rename");
+    e["entity_category"] = json!("config");
+    settings.push(("text", "setting_name".into(), e));
+    for (key, label, icon) in FLAGS {
+        let mut e = common(&format!("setting_{key}"), label);
+        e["command_topic"] = json!(format!("{base}/cmd/setting/{key}"));
+        e["state_topic"] = json!(state);
+        e["value_template"] = json!(format!("{{{{ value_json.settings.{key} }}}}"));
+        e["icon"] = json!(icon);
+        e["entity_category"] = json!("config");
+        settings.push(("switch", format!("setting_{key}"), e));
+    }
+    for (key, label, min, max, step, unit, icon) in NUMBERS {
+        let mut e = common(&format!("setting_{key}"), label);
+        e["command_topic"] = json!(format!("{base}/cmd/setting/{key}"));
+        e["state_topic"] = json!(state);
+        e["value_template"] = json!(format!("{{{{ value_json.settings.{key} }}}}"));
+        e["min"] = json!(min);
+        e["max"] = json!(max);
+        e["step"] = json!(step);
+        e["mode"] = json!("box");
+        e["unit_of_measurement"] = json!(unit);
+        e["icon"] = json!(icon);
+        e["entity_category"] = json!("config");
+        settings.push(("number", format!("setting_{key}"), e));
+    }
+    for (component, id, payload) in settings {
+        let topic = format!("{prefix}/{component}/{node}/{id}/config");
+        let _ = client.publish(topic, QoS::AtLeastOnce, true, payload.to_string()).await;
+    }
 
     // One switch per output: play here on/off.
     let mut switches = Vec::new();

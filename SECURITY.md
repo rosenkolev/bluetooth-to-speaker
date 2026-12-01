@@ -19,8 +19,11 @@ not in a public issue. You get an answer within a week.
   provenance attestation (`gh attestation verify`).
 - **Network:** the web UI and the DLNA player have no login. They are meant for your home
   network; do not expose port 8780 to the internet.
-- **Other web sites:** the API refuses changes requested by other web sites through your
-  browser (cross-site request forgery), so a page you visit cannot open pairing or remove phones.
+- **Other web sites:** the API serves the web UI only. Every call, reads too, must come
+  from the app's own page (same origin) and carry a header that a browser sends to another
+  site only after a check this app never approves. So a page you visit cannot read the
+  speaker, open pairing or remove phones (cross-site request forgery). Home Assistant and
+  scripts use MQTT.
 - **Settings:** sound output names are restricted to plain ALSA device and mixer names;
   ALSA configuration strings, which could run programs, are refused. The settings file,
   which holds the MQTT password, is readable only by its owner.

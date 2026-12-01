@@ -232,7 +232,7 @@ deploy)
   inner 'docker logs --tail 15 bluetooth-to-speaker 2>&1'
   ;;
 logs) inner "docker logs --tail ${2:-100} bluetooth-to-speaker 2>&1" ;;
-status) remote "curl -s http://127.0.0.1:$APP_PORT/api/state" ;;
+status) remote "curl -s -H 'X-Web-UI: 1' http://127.0.0.1:$APP_PORT/api/state" ;;
 token) token ;;
 sh) inner "$2" ;;
 tunnel)

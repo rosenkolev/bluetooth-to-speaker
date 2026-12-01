@@ -3,7 +3,7 @@
 use crate::app::{App, BtCmd};
 use crate::config::{safe_alsa_device, safe_alsa_mixer, Config};
 use axum::extract::{Path, Request, State};
-use axum::http::{header, Method, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -30,7 +30,7 @@ pub async fn run(app: Arc<App>) {
         .route("/api/devices/{addr}/{action}", post(device))
         .route("/api/checks", post(run_checks))
         .route("/api/links", get(links).put(put_links))
-        .layer(axum::middleware::from_fn(same_site_only))
+        .layer(axum::middleware::from_fn(web_ui_only))
         .with_state(app.clone());
     let router = if app.cfg().dlna.enabled { router.merge(crate::dlna::router(app.clone())) } else { router };
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
@@ -46,28 +46,48 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
-/// Refuse changes requested by other web sites (cross-site request forgery): a page on
-/// the internet must not be able to open pairing or remove phones through the browser of
-/// someone at home. Browsers mark such requests with `Sec-Fetch-Site: cross-site`; older
-/// ones are checked by `Origin`. Requests through Home Assistant ingress are allowed.
-async fn same_site_only(req: Request, next: Next) -> Response {
-    if req.method() != Method::GET && req.method() != Method::HEAD {
-        let h = req.headers();
-        let text = |name: &str| h.get(name).and_then(|v| v.to_str().ok());
-        let cross = match text("sec-fetch-site") {
-            Some(site) => site == "cross-site",
-            None => match (text("origin"), text("host")) {
-                (Some(origin), Some(host)) => {
-                    text("x-ingress-path").is_none() && origin.split("://").nth(1) != Some(host)
-                }
-                _ => false, // not a browser (curl, Home Assistant)
-            },
-        };
-        if cross {
-            return (StatusCode::FORBIDDEN, "cross-site request refused").into_response();
-        }
+/// Header the web UI sends with every API call.
+const UI_HEADER: &str = "x-web-ui";
+
+/// The API serves the web UI only; Home Assistant and scripts use MQTT. Two checks, both
+/// on every call (reads too):
+/// - The `X-Web-UI` header. A browser sends a custom header to another site only after a
+///   CORS preflight, which this server never answers.
+/// - Same origin only. Browsers mark each call with `Sec-Fetch-Site`; anything but
+///   `same-origin` (another site, or a sibling host of the same site) is refused. Older
+///   browsers without it are checked by `Origin`, which must be this host. Requests through
+///   Home Assistant ingress come from the Home Assistant page and are allowed.
+///
+/// So a page on the internet cannot open pairing or remove phones through the browser of
+/// someone at home (cross-site request forgery), nor read the state.
+async fn web_ui_only(req: Request, next: Next) -> Response {
+    if !req.uri().path().starts_with("/api/") {
+        return next.run(req).await;
+    }
+    if let Err(reason) = from_web_ui(req.headers()) {
+        return (StatusCode::FORBIDDEN, reason).into_response();
     }
     next.run(req).await
+}
+
+fn from_web_ui(h: &HeaderMap) -> Result<(), &'static str> {
+    let text = |name: &str| h.get(name).and_then(|v| v.to_str().ok());
+    if text(UI_HEADER) != Some("1") {
+        return Err("this API serves the web UI only; use MQTT");
+    }
+    let ingress = text("x-ingress-path").is_some();
+    let same = match text("sec-fetch-site") {
+        Some(site) => site == "same-origin",
+        None => match (text("origin"), text("host")) {
+            (Some(origin), Some(host)) => ingress || origin.split("://").nth(1) == Some(host),
+            _ => true, // same-origin GET: browsers send no Origin
+        },
+    };
+    if same {
+        Ok(())
+    } else {
+        Err("only the web UI of this app may call this API")
+    }
 }
 
 async fn state(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
@@ -226,4 +246,39 @@ async fn device(State(app): State<Arc<App>>, Path((addr, action)): Path<(String,
     };
     let _ = app.bt_tx.send(cmd);
     StatusCode::NO_CONTENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, v.parse().unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn web_ui_only() {
+        let ui = ("x-web-ui", "1");
+        assert!(from_web_ui(&headers(&[ui, ("sec-fetch-site", "same-origin")])).is_ok());
+        assert!(from_web_ui(&headers(&[ui, ("origin", "http://box:8780"), ("host", "box:8780")])).is_ok());
+        assert!(from_web_ui(&headers(&[
+            ui,
+            ("origin", "http://ha:8123"),
+            ("host", "box:8780"),
+            ("x-ingress-path", "/x")
+        ]))
+        .is_ok());
+        // No header: scripts, Home Assistant REST, other sites.
+        assert!(from_web_ui(&headers(&[("sec-fetch-site", "same-origin")])).is_err());
+        assert!(from_web_ui(&headers(&[])).is_err());
+        // Other sites, also sibling hosts of the same site.
+        assert!(from_web_ui(&headers(&[ui, ("sec-fetch-site", "cross-site")])).is_err());
+        assert!(from_web_ui(&headers(&[ui, ("sec-fetch-site", "same-site")])).is_err());
+        assert!(from_web_ui(&headers(&[ui, ("sec-fetch-site", "none")])).is_err());
+        assert!(from_web_ui(&headers(&[ui, ("origin", "http://evil.example"), ("host", "box:8780")])).is_err());
+    }
 }

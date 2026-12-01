@@ -63,6 +63,11 @@ the board first (see [troubleshooting](troubleshooting.md)).
 
 ## API
 
+The JSON API serves the web UI only and may change with any release. Home Assistant and
+scripts use [MQTT](home-assistant.md). Every call needs the header `X-Web-UI: 1` and must
+come from the app's own page (`Sec-Fetch-Site: same-origin`, or an `Origin` equal to the
+host); otherwise the app answers 403.
+
 | Method | Path | Description |
 | - | - | - |
 | GET | `/api/state` | Status, volumes, outputs, phones, stats |
@@ -75,6 +80,8 @@ the board first (see [troubleshooting](troubleshooting.md)).
 | POST | `/api/pair`, `/api/pair/cancel` | Pairing window |
 | POST | `/api/media/{play,pause,next,previous}` | Control the phone |
 | POST | `/api/devices/{address}/{connect,disconnect,remove,play}` | One phone |
+| POST | `/api/checks` | Run the setup checks now |
+| GET, PUT | `/api/links` | Linked gateways and their rules |
 
 ## Release
 

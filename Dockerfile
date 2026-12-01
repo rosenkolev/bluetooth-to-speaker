@@ -30,5 +30,5 @@ ENV DATA_DIR=/data
 VOLUME /data
 EXPOSE 8780
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null "http://127.0.0.1:${HTTP_PORT:-8780}/api/state" || exit 1
+    CMD wget -q -O /dev/null "http://127.0.0.1:${HTTP_PORT:-8780}/" || exit 1
 ENTRYPOINT ["/usr/local/bin/bluetooth-to-speaker"]

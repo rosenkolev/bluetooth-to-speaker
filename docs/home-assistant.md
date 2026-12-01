@@ -141,7 +141,10 @@ All entities belong to one device, named after the speaker.
 | Entity | Description |
 | - | - |
 | `button` Pair new phone | Opens the pairing window |
+| `button` Stop pairing | Closes the pairing window |
 | `binary_sensor` Pairing | On while the speaker is visible |
+| `select` Phone | Paired phones; the phone buttons act on this one. Defaults to the phone that plays |
+| `button` Connect phone, Play from phone, Forget phone | Act on the phone chosen in **Phone** |
 | `number` Volume | Main volume |
 | `switch` Output *name* | Play on this output, one per output |
 | `number` Volume *name* | Volume of this output, one per output |
@@ -152,6 +155,15 @@ All entities belong to one device, named after the speaker.
 | `button` Disconnect phone | Disconnects the phone that plays |
 | `binary_sensor` Setup problem | On when the setup needs a fix; the `problems` attribute lists them |
 | `sensor` Setup problem details | The first problem, or `none`; the web UI shows the fix |
+| `button` Check setup again | Runs the setup checks now |
+| `button` Restore output volumes | Sets every output to its default volume |
+| `text` Bluetooth name | Name shown on phones |
+| `switch` Two phones at once, Reconnect last phone at start, Resume phone after network playback, Restore output volumes after a long pause | Settings |
+| `number` Maximum volume, Pairing window, Output buffer | Settings |
+
+Settings that need a restart (adapter, port, MQTT, DLNA, sound outputs) and the linked
+devices rules stay in the web UI. The web UI's JSON API is for the web UI only: it refuses
+Home Assistant, scripts and other web sites. Use these entities instead.
 
 Notify when the speaker needs attention:
 
