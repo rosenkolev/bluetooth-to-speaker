@@ -120,10 +120,42 @@ fn phone_connected(app: &App) -> bool {
     app.status.lock().unwrap().devices.iter().any(|d| d.connected)
 }
 
+/// A command that waited this long (broker outage) is dropped by the gateway.
+const COMMAND_TTL_MS: u64 = 30_000;
+
+/// Machine id of the host from the system bus, shared by every container that mounts
+/// /run/dbus: a gateway on the same host leaves pairing to the speaker.
+async fn machine_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(id) = ID.get() {
+        return id.clone();
+    }
+    let id = async {
+        let conn = zbus::Connection::system().await?;
+        let reply = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus.Peer"),
+                "GetMachineId",
+                &(),
+            )
+            .await?;
+        reply.body().deserialize::<String>()
+    }
+    .await
+    .unwrap_or_default();
+    if !id.is_empty() {
+        let _ = ID.set(id.clone());
+    }
+    id
+}
+
 /// After connecting: announce the speaker and look for gateways.
 pub async fn announce(app: &App, client: &AsyncClient, base: &str) {
     let ip = crate::net::local_ip().map(|i| i.to_string()).unwrap_or_default();
     let info = Info {
+        host: machine_id().await,
         app: "bluetooth-to-speaker".into(),
         role: Role::Consumer,
         node: node(app),
@@ -203,7 +235,7 @@ fn on_info(app: &App, client: &AsyncClient, peer: &str, payload: &[u8]) {
     if info.role != Role::Gateway
         || info.peer_api != peerlink::PEER_API
         || info.node != peer
-        || !safe_base(&info.base, &own_base)
+        || !peerlink::safe_base(&info.base, &own_base)
     {
         return;
     }
@@ -230,13 +262,6 @@ fn on_info(app: &App, client: &AsyncClient, peer: &str, payload: &[u8]) {
         }
     });
     app.notify();
-}
-
-/// A gateway's base topic must be a plain topic that cannot overlap the speaker's own.
-fn safe_base(base: &str, own: &str) -> bool {
-    let plain = !base.is_empty() && !base.contains(['+', '#']) && !base.starts_with('/') && !base.ends_with('/');
-    let overlaps = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
-    plain && (own.is_empty() || !(overlaps(base, own) || overlaps(own, base)))
 }
 
 /// Remote keys control playback; volume keys change the volume. Only while something plays
@@ -392,6 +417,9 @@ fn send(app: &Arc<App>, gateway: &str, cmd: Command, delay_secs: u64) {
                 return;
             }
         }
+        // Queued while the broker was away: too late to turn the receiver on.
+        let mut cmd = cmd;
+        cmd.expires_ms = Some(peerlink::now_ms() + COMMAND_TTL_MS);
         let text = serde_json::to_string(&cmd).unwrap_or_default();
         let _ = client.publish(format!("{base}/cmd"), QoS::AtLeastOnce, false, text).await;
     });
@@ -423,6 +451,7 @@ mod tests {
 
     #[test]
     fn gateway_base_topics() {
+        use peerlink::safe_base;
         let own = "bluetooth-to-speaker/bt2speaker_1";
         assert!(safe_base("bluetooth-to-hdmi-cec/bt2cec_1", own));
         assert!(!safe_base("", own));

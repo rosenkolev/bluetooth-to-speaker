@@ -662,7 +662,7 @@ dependencies = [
 [[package]]
 name = "peerlink"
 version = "0.1.0"
-source = "git+https://github.com/rosenkolev/bluetooth-to-hdmi-cec?branch=main#ce8e1196c84e161fb9a0045c9e743ce7425d414d"
+source = "git+https://github.com/rosenkolev/bluetooth-to-hdmi-cec?branch=main#f558cfc3a9c5aba4181c7b85ef5ab732519f3633"
 dependencies = [
  "serde",
  "serde_json",
