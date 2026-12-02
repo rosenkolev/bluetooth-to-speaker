@@ -607,12 +607,13 @@ fn arg(body: &str, name: &str) -> Option<String> {
             continue;
         }
         let after = &body[search..];
+        // The whole name: "<CurrentURIMetaData/>" is not "<CurrentURI>".
+        if !(after.starts_with('>') || after.starts_with(' ') || after.starts_with('/')) {
+            continue;
+        }
         let gt = after.find('>')?;
         if after[..gt].ends_with('/') {
             return Some(String::new());
-        }
-        if !(after.starts_with('>') || after.starts_with(' ')) {
-            continue;
         }
         let content = &after[gt + 1..];
         let close = format!("</{tag_prefix}{name}>");
@@ -636,6 +637,13 @@ fn hms(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn longer_empty_tag_is_another_arg() {
+        let body = "<u:X><CurrentURIMetaData/><CurrentURI>http://a/b.mp3</CurrentURI></u:X>";
+        assert_eq!(arg(body, "CurrentURI").as_deref(), Some("http://a/b.mp3"));
+        assert_eq!(arg(body, "CurrentURIMetaData").as_deref(), Some(""));
+    }
 
     #[test]
     fn parses_soap_args() {

@@ -122,16 +122,16 @@ let cfg=null, dragging=false;
 const $=id=>document.getElementById(id);
 // WEB_PASSWORD: asked once, kept in this browser only.
 const token=()=>{try{return localStorage.getItem('token')||''}catch(e){return ''}};
-const api=async(p,o={})=>{const r=await fetch('api/'+p,Object.assign({headers:{'Content-Type':'application/json','X-Web-UI':'1',...(token()?{Authorization:'Bearer '+token()}:{})}},o));
+const api=async(p,o={})=>{const r=await fetch('api/'+p,Object.assign({headers:{'Content-Type':'application/json','X-Web-UI':'1',...(token()?{Authorization:'Bearer '+encodeURIComponent(token())}:{})}},o));
   if(r.status===401){$('login').hidden=false;throw new Error('password required')}return r};
-function login(e){e.preventDefault();try{localStorage.setItem('token',$('password').value)}catch(err){}location.reload()}
+function login(e){e.preventDefault();try{localStorage.setItem('token',$('password').value.trim())}catch(err){}location.reload()}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function volLabel(){$('volv').textContent=$('vol').value;dragging=true}
 async function setVol(){dragging=false;await api('volume',{method:'POST',body:JSON.stringify({volume:+$('vol').value})})}
 const onKey=outs=>outs.filter(o=>o.enabled).map(o=>o.device).join('|');
-async function toggleOut(d,on){await api('outputs/enable',{method:'POST',body:JSON.stringify({device:d,enabled:on})});await loadCfg();refresh()}
+async function toggleOut(d,on){await api('outputs/enable',{method:'POST',body:JSON.stringify({device:d,enabled:on})});await loadCfg(false);refresh()}
 async function outVol(d,v){await api('outputs/volume',{method:'POST',body:JSON.stringify({device:d,volume:v})})}
-async function restoreVols(){await api('outputs/restore',{method:'POST'});await loadCfg();refresh()}
+async function restoreVols(){await api('outputs/restore',{method:'POST'});await loadCfg(false);refresh()}
 async function media(a){await api('media/'+a,{method:'POST'})}
 async function pair(){await api($('pairbtn').dataset.open?'pair/cancel':'pair',{method:'POST'});refresh()}
 async function dev(a,act){if(act==='remove'&&!confirm('Forget this phone?'))return;await api('devices/'+a+'/'+act,{method:'POST'});setTimeout(refresh,500)}
@@ -169,7 +169,7 @@ async function refresh(){
   const live={};(st.outputs||[]).forEach(o=>live[o.device]=o.state);
   if(cfg){
     // Outputs turned on or off elsewhere (Home Assistant): show the new list.
-    if(onKey(s.outputs||[])!==$('outs').dataset.key){$('outs').dataset.key=onKey(s.outputs||[]);loadCfg();return}
+    if(onKey(s.outputs||[])!==$('outs').dataset.key){$('outs').dataset.key=onKey(s.outputs||[]);loadCfg(false);return}
     (s.outputs||[]).forEach((o,i)=>{const row=$('out'+i);if(!row||row.dataset.dev!==o.device)return;
       const ls=o.enabled?(live[o.device]||''):'';const p=row.querySelector('.pill');
       p.textContent=ls.split(':')[0];p.title=ls;p.className='pill '+(ls==='playing'?'ok':ls.startsWith('unavail')||ls.startsWith('error')||ls.startsWith('no signal')?'bad':'');p.style.display=ls?'':'none';
@@ -182,9 +182,13 @@ async function refresh(){
   // Output panels: the state next to each switch.
   document.querySelectorAll('#c_outs details').forEach(d=>{const o=(s.outputs||[]).find(x=>x.device===d.dataset.dev);
     const ls=o&&o.enabled?(live[d.dataset.dev]||'on'):'off';const p=d.querySelector('.pill');
+    // Turned on or off elsewhere ("Play on", Home Assistant): the panel's switch follows.
+    const on=String(!!(o&&o.enabled));if(d.dataset.on!==on){d.dataset.on=on;d.querySelector('[data-k="on"]').checked=on==='true'}
     p.textContent=ls.split(':')[0];p.title=ls;p.className='pill '+(ls==='playing'?'ok':ls.startsWith('unavail')||ls.startsWith('error')||ls.startsWith('no signal')?'bad':'')});
 }
-async function loadCfg(){
+// `fill`: also the Outputs panels and Settings fields (first load, after Save). Without it
+// only "Play on" is rebuilt, so unsaved edits stay.
+async function loadCfg(fill=true){
   cfg=await (await api('config')).json();
   const avail=await (await api('outputs')).json();
   // "Play on": one row per output turned on in the settings, with a live volume slider.
@@ -196,6 +200,7 @@ async function loadCfg(){
     <input type="range" min="0" max="100" value="${o.volume}" style="flex:2;min-width:140px" aria-label="Volume ${esc(o.name)}"
       oninput="this.parentNode.querySelector('.v').textContent=this.value" onchange="outVol(this.closest('li').dataset.dev,+this.value)">
     <span class="v sub" style="width:28px;text-align:right">${o.volume}</span></li>`).join('')||'<li class="sub">No output is on. Turn one on in the settings.</li>';
+  if(!fill)return;
   // Output panels: configured outputs first, then devices found on the board. Open ones stay open.
   const rows=cfg.outputs.map(o=>Object.assign({},o));
   avail.forEach(a=>{if(!rows.some(r=>r.device===a.id))rows.push({device:a.id,name:a.name,enabled:false,delay_ms:0,volume:100,default_volume:100,mixer:''})});
@@ -203,7 +208,7 @@ async function loadCfg(){
   const open=[...document.querySelectorAll('#c_outs details[open]')].map(d=>d.dataset.dev);
   $('c_outs').innerHTML=rows.map(r=>{const opts=[['','Software'],['auto','Hardware (auto)'],...mix(r.device).map(m=>[m,'Hardware: '+m])];
     if(r.mixer&&!opts.some(o=>o[0]===r.mixer))opts.push([r.mixer,'Hardware: '+r.mixer]);
-    return `<details class="out" data-dev="${esc(r.device)}" data-vol="${r.volume}" ${open.includes(r.device)?'open':''}>
+    return `<details class="out" data-dev="${esc(r.device)}" data-on="${r.enabled}" ${open.includes(r.device)?'open':''}>
     <summary class="row"><svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="grow"><b>${esc(r.name)}</b><span class="sub" style="display:block">${esc(r.device)}</span></span>
       <span class="pill">${r.enabled?'on':'off'}</span><label class="switch" style="margin:0" onclick="event.stopPropagation()"><input type="checkbox" data-k="on" ${r.enabled?'checked':''} aria-label="On"></label></summary>
     <div class="fields">
@@ -220,16 +225,19 @@ async function loadCfg(){
 async function save(e){
   e.preventDefault();
   const outputs=[...document.querySelectorAll('#c_outs details')].map(d=>{const f=k=>d.querySelector(`[data-k="${k}"]`);
+    const now=cfg.outputs.find(c=>c.device===d.dataset.dev);
     return {device:d.dataset.dev,enabled:f('on').checked,name:f('name').value,delay_ms:+f('delay').value,
-      volume:+d.dataset.vol,default_volume:+f('def').value,mixer:f('mixer').value}})
+      volume:now?now.volume:100,default_volume:Math.min(100,Math.max(0,+f('def').value)),mixer:f('mixer').value}})
     .filter(o=>o.enabled||cfg.outputs.some(c=>c.device===o.device));
   cfg.restore_default_volumes=$('c_restore').checked;cfg.keep_hdmi_on=$('c_keepHdmi').checked;
   Object.assign(cfg,{name:$('c_name').value,outputs,max_bitpool:+$('c_bitpool').value,latency_ms:+$('c_latency').value,
     max_volume:+$('c_maxvol').value,pairing_window_secs:+$('c_window').value,multipoint:$('c_multipoint').checked,reconnect_on_start:$('c_reconnect').checked,
     resume_bluetooth:$('c_resume').checked,volume:+$('vol').value});
   cfg.dlna.enabled=$('c_dlna').checked;
-  const r=await (await api('config',{method:'PUT',body:JSON.stringify(cfg)})).json();
   const msg=e.target.querySelector('.saved');
+  let r;
+  try{const res=await api('config',{method:'PUT',body:JSON.stringify(cfg)});r=res.headers.get('content-type')?.includes('json')?await res.json():{ok:false,error:await res.text()}}
+  catch(err){r={ok:false,error:err.message}}
   msg.textContent=!r.ok?('Not saved: '+(r.error||'error')):r.restart_needed?'Saved. Restart the app to apply all changes.':'Saved.';
   setTimeout(()=>msg.textContent='',5000);await loadCfg();refresh();
 }
@@ -295,6 +303,8 @@ async function saveLinks(){
     const oldStart=old.rules.find(r=>managed(r)&&r.when==='playing');
     ((oldStart&&oldStart.targets)||[]).filter(x=>!devIds.includes(x.device)).forEach(x=>targets[x.device]=x);
     q('on').filter(c=>c.checked).forEach(c=>t(c.dataset.d).power='on');
+    // Actions for devices not in the list right now (unplugged) stay too.
+    const kept=when=>((old.rules.find(r=>managed(r)&&r.when===when)||{}).targets||[]).filter(x=>!devIds.includes(x.device));
     q('sa').filter(c=>c.checked).forEach(c=>t(c.dataset.d).system_audio='on');
     if(v('src'))t('bus').source=v('src');
     const start=Object.values(targets),mode=v('idle'),delay=+v('delay')||0,rules=[];
@@ -302,9 +312,9 @@ async function saveLinks(){
     if(start.length&&mode==='restore')rules.push({when:'idle',delay_secs:delay,action:'session.end',session:'speaker-main',restore:true});
     const turnedOn=start.filter(x=>x.power==='on').map(x=>({device:x.device,power:'standby'}));
     if(mode==='standby'&&turnedOn.length)rules.push({when:'idle',delay_secs:delay,action:'apply',targets:turnedOn});
-    const on=q('con').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'on'}));
+    const on=[...q('con').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'on'})),...kept('phone_connected')];
     if(on.length)rules.push({when:'phone_connected',action:'apply',targets:on});
-    const off=q('off').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'standby'}));
+    const off=[...q('off').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'standby'})),...kept('phone_disconnected')];
     if(off.length)rules.push({when:'phone_disconnected',action:'apply',targets:off});
     rules.push(...old.rules.filter(r=>!managed(r)));
     const remote=q('remote').length?v('remote'):(old.remote_keys||{}).device;

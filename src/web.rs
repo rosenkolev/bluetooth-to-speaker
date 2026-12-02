@@ -76,12 +76,34 @@ async fn password_check(req: Request, next: Next) -> Response {
     }
     let peer = req.extensions().get::<ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
     let ingress = std::env::var("SUPERVISOR_TOKEN").is_ok() && peer == Some(INGRESS_PROXY);
+    // The web UI sends it percent-encoded: header values carry only ASCII.
     let given =
         req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
-    if ingress || given.is_some_and(|g| same(g, wanted)) {
+    if ingress || given.is_some_and(|g| same(percent_decode(g).trim(), wanted)) {
         return next.run(req).await;
     }
     (StatusCode::UNAUTHORIZED, "password required").into_response()
+}
+
+/// `%XX` escapes, as `encodeURIComponent` writes them.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |j: usize| bytes.get(j).and_then(|b| (*b as char).to_digit(16));
+        match (bytes[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Compare secrets in time that does not depend on where they differ.
@@ -174,7 +196,13 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
         let _ = app.bt_tx.send(BtCmd::Rename(new.name.clone()));
     }
     let volume = new.volume;
-    let outputs = new.outputs.clone();
+    // Output volumes change live (sliders, Home Assistant): a form loaded earlier keeps them.
+    let mut outputs = new.outputs.clone();
+    for o in &mut outputs {
+        if let Some(now) = old.outputs.iter().find(|c| c.device == o.device) {
+            o.volume = now.volume;
+        }
+    }
     let keep_changed = new.keep_hdmi_on != old.keep_hdmi_on;
     new.outputs = old.outputs.clone();
     *app.cfg.write().unwrap() = new;

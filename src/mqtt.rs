@@ -177,17 +177,9 @@ pub async fn run(app: Arc<App>) {
                 );
                 // MQTT is on by default: no broker is a normal setup, not an error.
                 let (level, title, fix) = if auth {
-                    (
-                        Level::Warning,
-                        "MQTT broker refuses the login",
-                        "# web UI: Settings > MQTT: check the username and password",
-                    )
+                    (Level::Warning, "MQTT broker refuses the login", "# check MQTT_USERNAME and MQTT_PASSWORD")
                 } else {
-                    (
-                        Level::Info,
-                        "MQTT broker not found",
-                        "# web UI: Settings > MQTT: set the broker host and port, or turn MQTT off",
-                    )
+                    (Level::Info, "MQTT broker not found", "# set MQTT_HOST and MQTT_PORT, or MQTT_ENABLED=false")
                 };
                 app.set_problem(
                     Problem::new(
