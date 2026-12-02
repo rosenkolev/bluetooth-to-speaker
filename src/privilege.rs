@@ -197,7 +197,7 @@ fn caps() -> std::io::Result<CapData> {
 }
 
 /// Set effective and permitted to `mask` (lower 32 capabilities); nothing above.
-fn set_caps(mask: u32) -> std::io::Result<()> {
+pub fn set_caps(mask: u32) -> std::io::Result<()> {
     let mut hdr = CapHeader { version: CAP_V3, pid: 0 };
     let data = [CapData { effective: mask, permitted: mask, inheritable: 0 }, CapData::default()];
     let r = unsafe { libc::syscall(libc::SYS_capset, &mut hdr as *mut CapHeader, data.as_ptr()) };

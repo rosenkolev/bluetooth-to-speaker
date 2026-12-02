@@ -213,9 +213,10 @@ actions:
 ## Linked devices (TV and receiver)
 
 With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) on the
-same MQTT broker, the web UI shows **Linked devices**, built from what its TV and receiver
+same MQTT broker, the web UI shows an **HDMI-CEC** card, built from what its TV and receiver
 can do:
 
+- **When a phone connects:** turn devices on, so the receiver is ready before the music.
 - **When playback starts:** turn devices on, take the sound from this board (the TV stays
   off), switch the HDMI source.
 - **When idle:** put everything back as it was, turn those devices off, or do nothing. "Put

@@ -14,8 +14,9 @@
 //! - Audio fades in after silence, and fades out when a source is cut off.
 
 use crate::app::{App, OutputStatus};
+use crate::checks::{Level, Problem};
 use crate::config::OutputCfg;
-use crate::output::{to_s32, volume_db, HwVolume, Output, MIN_DB};
+use crate::output::{to_s32, volume_db, HdmiLink, HwVolume, Output, MIN_DB};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -261,6 +262,93 @@ fn set_output_status(app: &App, device: &str, state: &str) {
     });
 }
 
+/// How often a playing HDMI output checks that something on the port accepts audio.
+const HDMI_CHECK: Duration = Duration::from_secs(2);
+
+/// Watches the HDMI link of a playing output and tells the user when the TV or receiver
+/// dropped it: the audio then goes nowhere, and only the receiver can bring it back.
+struct HdmiWatch {
+    link: Option<HdmiLink>,
+    device: String,
+    keep_on: bool,
+    problem_id: String,
+    name: String,
+    next: Instant,
+    lost: bool,
+    /// The receiver's port and EDID were looked up while it was connected.
+    learned: bool,
+}
+
+impl HdmiWatch {
+    fn new(app: &App, cfg: &OutputCfg) -> HdmiWatch {
+        let link = HdmiLink::open(&cfg.device);
+        let keep_on = app.cfg().keep_hdmi_on;
+        if link.is_some() && keep_on {
+            crate::hdmi::apply(app, &cfg.device);
+        }
+        HdmiWatch {
+            link,
+            device: cfg.device.clone(),
+            keep_on,
+            problem_id: format!("hdmi_signal:{}", cfg.device),
+            name: cfg.name.clone(),
+            next: Instant::now(),
+            lost: false,
+            learned: false,
+        }
+    }
+
+    /// Call while audio plays. True while the link is down.
+    fn playing(&mut self, app: &App) -> bool {
+        let Some(link) = &self.link else { return false };
+        if Instant::now() < self.next {
+            return self.lost;
+        }
+        self.next = Instant::now() + HDMI_CHECK;
+        let Some(eld) = link.eld() else { return self.lost };
+        let lost = eld.is_empty();
+        if !lost && !self.learned {
+            self.learned = crate::hdmi::learn(app, &self.device, &eld);
+        }
+        if lost != self.lost {
+            self.lost = lost;
+            if lost {
+                if self.keep_on {
+                    crate::hdmi::apply(app, &self.device);
+                }
+                let hint =
+                    if self.keep_on { "" } else { " If this happens often, turn on \"Keep HDMI on\" in the settings." };
+                app.set_problem(
+                    Problem::new(
+                        &self.problem_id,
+                        Level::Warning,
+                        format!("No HDMI signal: {}", self.name),
+                        format!(
+                            "Audio plays, but nothing on this HDMI port takes it: the receiver or TV is \
+                             off, on another input, or dropped the HDMI connection. Turn the receiver \
+                             off and on again, or switch it to this input. The sound starts by itself.{hint}"
+                        ),
+                    )
+                    .help("hdmi-no-signal"),
+                );
+            } else {
+                log::info!("output {}: HDMI signal is back", self.name);
+                app.clear_problem(&self.problem_id);
+            }
+        }
+        lost
+    }
+
+    /// Call when the output stops playing.
+    fn stopped(&mut self, app: &App) {
+        if self.lost {
+            self.lost = false;
+            app.clear_problem(&self.problem_id);
+        }
+        self.next = Instant::now();
+    }
+}
+
 /// Fade the start of `samples` (interleaved) in over `frames` frames, from `done` frames on.
 /// Returns the frames of the fade still to do.
 fn fade_in(samples: &mut [i32], ch: usize, frames: usize, done: usize) -> usize {
@@ -330,6 +418,7 @@ fn writer(app: Arc<App>, cfg: OutputCfg, ring: Arc<Ring>, rate: u32, channels: u
             }
         }
     };
+    let mut hdmi = HdmiWatch::new(&app, &cfg);
     let status = |shown: &mut String, state: &str| {
         if shown != state {
             *shown = state.to_string();
@@ -460,6 +549,7 @@ fn writer(app: Arc<App>, cfg: OutputCfg, ring: Arc<Ring>, rate: u32, channels: u
             // Idle at once when the source is gone; after a second for a gap in the data.
             if source_stopped || parked || since.elapsed() > Duration::from_secs(1) {
                 status(&mut shown, "idle");
+                hdmi.stopped(&app);
             }
             if since.elapsed() > LINGER {
                 // A long silence (paused): close the card, so its amplifier can power down.
@@ -484,7 +574,11 @@ fn writer(app: Arc<App>, cfg: OutputCfg, ring: Arc<Ring>, rate: u32, channels: u
             avg_queue = target as f64;
         }
         starved_since = None;
-        status(&mut shown, "playing");
+        if hdmi.playing(&app) {
+            status(&mut shown, "no signal: the receiver or TV dropped the HDMI connection");
+        } else {
+            status(&mut shown, "playing");
+        }
 
         // Drift correction: keep total queued frames near target.
         let queued = ring_frames as i64 + o.delay();
@@ -529,12 +623,14 @@ fn writer(app: Arc<App>, cfg: OutputCfg, ring: Arc<Ring>, rate: u32, channels: u
             Err(e) => {
                 log::warn!("output {} error: {e}", cfg.device);
                 status(&mut shown, &format!("error: {e}"));
+                hdmi.stopped(&app);
                 out = None;
                 ring.dead.store(true, Ordering::Relaxed);
                 retry_at = Instant::now() + Duration::from_secs(3);
             }
         }
     }
+    hdmi.stopped(&app);
     ring.ctl.lock().unwrap().gone = true;
     if let Some(o) = out {
         if ring.aborted() {

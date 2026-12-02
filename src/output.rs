@@ -168,6 +168,52 @@ impl HwVolume {
     }
 }
 
+/// The HDMI link of an output: whether a TV or receiver is connected and accepts audio.
+/// Read from the card's `ELD` control, which the HDMI driver fills from the EDID of the
+/// connected device (Raspberry Pi, Rockchip, Intel and AMD alike). An empty ELD means no
+/// device, or one the board could not read (then the port sends video without audio).
+pub struct HdmiLink {
+    ctl: alsa::ctl::Ctl,
+    id: alsa::ctl::ElemId,
+}
+
+impl HdmiLink {
+    /// None when the output is not HDMI (no ELD control).
+    pub fn open(device: &str) -> Option<HdmiLink> {
+        let ctl = alsa::ctl::Ctl::new(&mixer_card(device), false).ok()?;
+        let dev = pcm_device(device);
+        let list = ctl.elem_list().ok()?;
+        let id = (0..list.get_used())
+            .filter(|&i| list.get_name(i).is_ok_and(|n| n == "ELD"))
+            .filter(|&i| list.get_interface(i).is_ok_and(|f| f == alsa::ctl::ElemIface::PCM))
+            .min_by_key(|&i| !list.get_device(i).is_ok_and(|d| d == dev))
+            .and_then(|i| list.get_id(i).ok())?;
+        Some(HdmiLink { ctl, id })
+    }
+
+    /// The ELD; empty when nothing on the port accepts audio. None: could not read.
+    pub fn eld(&self) -> Option<Vec<u8>> {
+        let mut v = alsa::ctl::ElemValue::new(alsa::ctl::ElemType::Bytes).ok()?;
+        v.set_id(&self.id);
+        self.ctl.elem_read(&mut v).ok()?;
+        let b = v.get_bytes()?;
+        Some(if eld_present(b) { b.to_vec() } else { Vec::new() })
+    }
+}
+
+/// The ELD header starts with the version (non-zero) when a device is connected.
+fn eld_present(eld: &[u8]) -> bool {
+    eld.iter().any(|&b| b != 0)
+}
+
+/// "plughw:CARD=x,DEV=1" → 1; "hw:1,2" → 2; else 0.
+fn pcm_device(device: &str) -> u32 {
+    let d = device.strip_prefix("plug").unwrap_or(device);
+    let Some(rest) = d.strip_prefix("hw:") else { return 0 };
+    let dev = rest.split(',').nth(1).unwrap_or("0");
+    dev.strip_prefix("DEV=").unwrap_or(dev).parse().unwrap_or(0)
+}
+
 /// "plughw:CARD=x,DEV=0" → "hw:CARD=x"; "hw:1,0" → "hw:1"; anything else as is.
 fn mixer_card(device: &str) -> String {
     let d = device.strip_prefix("plug").unwrap_or(device);
@@ -200,6 +246,8 @@ pub struct OutputDevice {
     pub name: String,
     /// Hardware volume controls of the card (empty: software volume only).
     pub mixers: Vec<String>,
+    /// An HDMI or DisplayPort output.
+    pub hdmi: bool,
 }
 
 /// List playback devices. Uses the ALSA API and the /dev/snd file names, because Docker
@@ -208,8 +256,12 @@ pub fn list_devices() -> Vec<OutputDevice> {
     let mixers_of = |device: &str| -> Vec<String> {
         Mixer::new(&mixer_card(device), false).map(|m| playback_controls(&m)).unwrap_or_default()
     };
-    let mut out =
-        vec![OutputDevice { id: "default".into(), name: "System default".into(), mixers: mixers_of("default") }];
+    let mut out = vec![OutputDevice {
+        id: "default".into(),
+        name: "System default".into(),
+        mixers: mixers_of("default"),
+        hdmi: false,
+    }];
     // Playback PCMs: /dev/snd/pcmC<card>D<device>p
     let mut pcms: Vec<(i32, u32)> = std::fs::read_dir("/dev/snd")
         .into_iter()
@@ -223,7 +275,7 @@ pub fn list_devices() -> Vec<OutputDevice> {
         let multi = pcms.iter().filter(|(c, _)| *c == card_no).count() > 1;
         let id = format!("plughw:CARD={card_id},DEV={dev}");
         let name = if multi { format!("{card_name} (device {dev})") } else { card_name };
-        out.push(OutputDevice { mixers: mixers_of(&id), id, name });
+        out.push(OutputDevice { mixers: mixers_of(&id), hdmi: HdmiLink::open(&id).is_some(), id, name });
     }
     out
 }
@@ -282,5 +334,19 @@ mod tests {
         assert_eq!(mixer_card("plughw:CARD=rockchipes8316,DEV=0"), "hw:CARD=rockchipes8316");
         assert_eq!(mixer_card("hw:1,0"), "hw:1");
         assert_eq!(mixer_card("default"), "default");
+    }
+
+    #[test]
+    fn pcm_devices() {
+        assert_eq!(pcm_device("plughw:CARD=rockchiphdmi1,DEV=0"), 0);
+        assert_eq!(pcm_device("plughw:CARD=PCH,DEV=3"), 3);
+        assert_eq!(pcm_device("hw:1,2"), 2);
+        assert_eq!(pcm_device("default"), 0);
+    }
+
+    #[test]
+    fn eld() {
+        assert!(!eld_present(&[0; 128]));
+        assert!(eld_present(&[0x10, 0, 0x0a]));
     }
 }

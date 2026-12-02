@@ -138,9 +138,13 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
     }
     let volume = new.volume;
     let outputs = new.outputs.clone();
+    let keep_changed = new.keep_hdmi_on != old.keep_hdmi_on;
     new.outputs = old.outputs.clone();
     *app.cfg.write().unwrap() = new;
     app.set_outputs(outputs);
+    if keep_changed {
+        crate::hdmi::sync(&app);
+    }
     app.set_volume(volume, false);
     app.save_config();
     app.notify();

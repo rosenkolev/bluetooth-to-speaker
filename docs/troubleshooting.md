@@ -78,6 +78,86 @@ ps -e | grep -Ei 'pipewire|pulse|wireplumber|bluealsa'
   unmute the headphone or line-out switches.
 - `/dev/snd` must be passed to the container.
 
+## HDMI no signal
+
+The output shows **no signal** and the web UI shows "No HDMI signal": audio plays, but
+nothing on the HDMI port takes it.
+
+- Turn the receiver or TV off and on again, or switch it to the input the board is connected
+  to. The sound starts by itself; there is no need to stop the music.
+- Some receivers drop the HDMI connection in standby, when they switch inputs, or when the TV
+  after them turns off. The board then stops sending to that port until the receiver connects
+  again.
+- The message clears when the receiver is back, or when the music stops.
+- Look in the receiver's HDMI settings for an option that keeps HDMI working in standby,
+  often called "Standby Through", "HDMI Pass Through" or "HDMI Control". Turning it on often
+  stops the drops.
+- If the CEC gateway (bluetooth-to-hdmi-cec) is installed and reaches the receiver over
+  HDMI-CEC, it turns the receiver on when music starts.
+
+### Keep HDMI on
+
+When nothing above helps, turn on **Keep HDMI on** in the settings (also a switch in Home
+Assistant). It applies to every enabled HDMI output.
+
+**Why.** An HDMI receiver tells the board "I am here" with a hot-plug signal, and sends its
+EDID: the list of video and audio formats it takes. Many receivers drop the hot-plug signal
+in standby, when they switch inputs, or when the TV after them turns off, and some drop it
+now and then for no reason. The board then turns the port off. When the receiver comes back,
+the board does not always read its EDID again; without it the port sends video without
+audio. Either way the music goes nowhere until the receiver is turned off and on. This is a
+common problem with Raspberry Pi, Rockchip and other Linux boards; media centres such as
+LibreELEC fix it by hand with kernel boot options. This setting does the same at run time,
+without touching the boot configuration.
+
+**How it works.**
+
+1. While music plays to the receiver, the app finds its HDMI port and saves its EDID in the
+   data folder (`hdmi.json`). Play to the receiver once while it is on and on that input,
+   so the app can learn it. Until then the web UI shows "waiting for the receiver".
+2. With the setting on, the app keeps the port on with that EDID, using standard kernel
+   interfaces on the host:
+   - the EDID is written to `/lib/firmware/edid/b2s-<port>.bin`;
+   - the kernel setting `drm.edid_firmware` names that file for the port (entries for other
+     ports stay as they are);
+   - the port's status is set to `on`, so a dropped hot-plug signal no longer turns it off.
+3. The board keeps sending sound to the port. When the receiver is back on that input, the
+   music plays at once.
+
+It keeps the port on only; it does not turn the receiver on. For that, see the CEC gateway
+above.
+
+**Risks.**
+
+- It changes the host's HDMI port settings until a reboot or until the setting is turned
+  off. Nothing is written to the boot configuration, so a reboot always gives the normal
+  behaviour back.
+- A different TV or screen plugged into such a port gets the learned receiver's formats, and
+  the port counts as connected even with nothing plugged in. Turn the setting off before you
+  rewire, then turn it on again and play once, so the app learns the new device.
+- Writing the port status makes the board set up the port again, which can cause a short
+  blink on a screen on that port.
+
+**Turning it off** sets the port back to automatic detection, removes the entry from
+`drm.edid_firmware` and deletes the EDID file. Turning an output off in the settings does
+the same for its port.
+
+**Security.** The writes need root. A small helper process, started before the app drops
+root, does only these writes: it runs as root with no capabilities, accepts only two
+requests (keep a port on, set it back), and checks the port name and the EDID (header and
+checksums) first. The app itself still runs as a normal user. It needs these mounts, which
+are in the default compose files; remove them to opt out completely:
+
+```yaml
+    volumes:
+      - /sys:/host/sys
+      - /lib/firmware/edid:/host/firmware/edid
+```
+
+Not available in the Home Assistant add-on. If the kernel option `drm.edid_firmware` is
+already set for all ports (a boot option set by the system owner), the app leaves it alone
+and says so.
+
 ## Settings are lost after a restart
 
 The data folder is not writable. The app gives it to its user at start (with the `CHOWN`

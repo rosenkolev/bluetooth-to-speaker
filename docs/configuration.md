@@ -19,11 +19,12 @@ Environment variables override them at start-up.
 | `reconnect_on_start` | `true` | Reconnect the last phone after a restart |
 | `resume_bluetooth` | `true` | Resume the phone after Home Assistant or DLNA playback ends |
 | `restore_default_volumes` | `true` | Reset output volumes to their defaults when playback starts after 5 minutes of silence |
+| `keep_hdmi_on` | `false` | Keep enabled HDMI outputs on, even when the receiver or TV drops the HDMI connection. Changes the host's HDMI port settings until reboot or turned off; see [Keep HDMI on](troubleshooting.md#keep-hdmi-on) |
 | `http_port` | `8780` | Port of the web UI, the API and the DLNA player |
 | `dlna.enabled` | `true` | DLNA player for Home Assistant and Music Assistant |
 | `pairing_agent` | `default` | `passive`: another program on this host is the default pairing agent. Not needed for bluetooth-to-hdmi-cec, which steps back by itself (see [Linked devices](home-assistant.md#linked-devices-tv-and-receiver)) |
-| `links` | `[]` | Linked gateways and their rules; set in the web UI under **Linked devices** |
-| `mqtt.enabled` | `false` | Home Assistant entities over MQTT |
+| `links` | `[]` | Linked gateways and their rules; set in the web UI under **HDMI-CEC** |
+| `mqtt.enabled` | `true` | Home Assistant entities and HDMI-CEC links over MQTT. Without a broker the web UI says "MQTT broker not found" and tries again every 30 seconds |
 | `mqtt.host`, `mqtt.port` | `localhost`, `1883` | MQTT broker |
 | `mqtt.username`, `mqtt.password` | empty | MQTT login |
 | `mqtt.discovery_prefix` | `homeassistant` | Home Assistant discovery prefix |

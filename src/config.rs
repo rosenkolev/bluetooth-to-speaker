@@ -29,6 +29,9 @@ pub struct Config {
     pub resume_bluetooth: bool,
     /// Reset output volumes to their defaults when playback starts after 5+ minutes of silence.
     pub restore_default_volumes: bool,
+    /// Keep enabled HDMI outputs on with the receiver's learned EDID, even when the
+    /// receiver drops the HDMI connection (see `hdmi`).
+    pub keep_hdmi_on: bool,
     /// Web UI / API port.
     pub http_port: u16,
     pub mqtt: MqttConfig,
@@ -107,6 +110,7 @@ impl Default for Config {
             reconnect_on_start: true,
             resume_bluetooth: true,
             restore_default_volumes: true,
+            keep_hdmi_on: false,
             http_port: 8780,
             mqtt: MqttConfig::default(),
             dlna: DlnaConfig::default(),
@@ -119,7 +123,7 @@ impl Default for Config {
 impl Default for MqttConfig {
     fn default() -> Self {
         MqttConfig {
-            enabled: false,
+            enabled: true,
             host: "localhost".into(),
             port: 1883,
             username: String::new(),

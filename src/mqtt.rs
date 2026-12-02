@@ -10,8 +10,10 @@ use std::time::Duration;
 
 pub async fn run(app: Arc<App>) {
     let mut cfg = app.cfg();
-    if !cfg.mqtt.enabled {
-        // Home Assistant add-on: take the broker from the Supervisor (Mosquitto add-on).
+    // Home Assistant add-on: take the broker from the Supervisor (Mosquitto add-on) unless
+    // another broker is set.
+    let default_host = cfg.mqtt.host == crate::config::MqttConfig::default().host;
+    if !cfg.mqtt.enabled || default_host {
         match tokio::task::spawn_blocking(supervisor_mqtt).await.ok().flatten() {
             Some(m) => {
                 log::info!("mqtt: using the broker from the Home Assistant Supervisor");
@@ -21,7 +23,8 @@ pub async fn run(app: Arc<App>) {
                 cfg.mqtt.username = m.username;
                 cfg.mqtt.password = m.password;
             }
-            None => return,
+            None if !cfg.mqtt.enabled => return,
+            None => {}
         }
     }
     let node = format!("bt2speaker_{}", &app.uid[..8]);
@@ -170,25 +173,36 @@ pub async fn run(app: Arc<App>) {
                         rumqttc::ConnectReturnCode::BadUserNamePassword | rumqttc::ConnectReturnCode::NotAuthorized
                     )
                 );
-                let (title, fix) = if auth {
-                    ("MQTT broker refuses the login", "# web UI: Settings > MQTT: check the username and password")
+                // MQTT is on by default: no broker is a normal setup, not an error.
+                let (level, title, fix) = if auth {
+                    (
+                        Level::Warning,
+                        "MQTT broker refuses the login",
+                        "# web UI: Settings > MQTT: check the username and password",
+                    )
                 } else {
-                    ("Cannot reach the MQTT broker", "# web UI: Settings > MQTT: check the broker host and port")
+                    (
+                        Level::Info,
+                        "MQTT broker not found",
+                        "# web UI: Settings > MQTT: set the broker host and port, or turn MQTT off",
+                    )
                 };
                 app.set_problem(
                     Problem::new(
                         "mqtt",
-                        Level::Warning,
+                        level,
                         title,
                         format!(
-                            "{}:{}: {e}. Home Assistant controls (MQTT) do not work; DLNA playback does.",
+                            "{}:{}: {e}. Home Assistant controls and HDMI-CEC links need an MQTT broker \
+                             (for example Mosquitto); DLNA playback works without one.",
                             cfg.mqtt.host, cfg.mqtt.port
                         ),
                     )
                     .fix(&[fix])
                     .help("home-assistant-entities-are-missing"),
                 );
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                // Try again now and then; a broker started later is found by itself.
+                tokio::time::sleep(Duration::from_secs(if auth { 5 } else { 30 })).await;
             }
         }
     }
@@ -317,11 +331,12 @@ fn discovery_shape(app: &App) -> (u64, String, Vec<(String, String)>) {
 }
 
 /// Settings that apply at once, as switches: (key, label, icon).
-const FLAGS: [(&str, &str, &str); 4] = [
+const FLAGS: [(&str, &str, &str); 5] = [
     ("multipoint", "Two phones at once", "mdi:cellphone-link"),
     ("reconnect_on_start", "Reconnect last phone at start", "mdi:bluetooth-connect"),
     ("resume_bluetooth", "Resume phone after network playback", "mdi:play-circle-outline"),
     ("restore_default_volumes", "Restore output volumes after a long pause", "mdi:volume-source"),
+    ("keep_hdmi_on", "Keep HDMI on", "mdi:video-input-hdmi"),
 ];
 
 /// Settings that apply at once, as numbers: (key, label, min, max, step, unit, icon).
@@ -337,6 +352,7 @@ fn flag<'a>(c: &'a mut Config, key: &str) -> Option<&'a mut bool> {
         "reconnect_on_start" => Some(&mut c.reconnect_on_start),
         "resume_bluetooth" => Some(&mut c.resume_bluetooth),
         "restore_default_volumes" => Some(&mut c.restore_default_volumes),
+        "keep_hdmi_on" => Some(&mut c.keep_hdmi_on),
         _ => None,
     }
 }
@@ -373,6 +389,9 @@ fn apply_setting(app: &App, key: &str, payload: &str) {
     }
     if key == "max_volume" {
         app.set_volume(app.volume(), false); // within the new maximum
+    }
+    if key == "keep_hdmi_on" {
+        crate::hdmi::sync(app);
     }
     app.save_config();
     app.notify();
@@ -563,6 +582,18 @@ async fn publish_discovery(app: &App, client: &AsyncClient, prefix: &str, node: 
         e["min"] = json!(0);
         e["max"] = json!(100);
         e["icon"] = json!("mdi:volume-medium");
+        // Unavailable while the output is off: only outputs that play have a volume.
+        if let Some(m) = e.as_object_mut() {
+            m.remove("availability_topic");
+        }
+        e["availability"] = json!([
+            { "topic": format!("{base}/availability") },
+            {
+                "topic": state,
+                "value_template": format!("{{{{ 'online' if value_json.outputs['{id}'] == 'ON' else 'offline' }}}}"),
+            },
+        ]);
+        e["availability_mode"] = json!("all");
         numbers.push((format!("output_volume_{id}"), e));
     }
     for (id, payload) in numbers {

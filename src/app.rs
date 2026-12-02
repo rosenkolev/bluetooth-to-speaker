@@ -400,6 +400,10 @@ impl App {
             reopen
         };
         if reopen {
+            // An output turned on or off: its HDMI port follows "Keep HDMI on".
+            crate::hdmi::sync(self);
+        }
+        if reopen {
             self.outputs_gen.fetch_add(1, Ordering::Relaxed);
             self.evict_parked(); // kept open with the old settings
             self.update_status(|s| s.outputs.clear());

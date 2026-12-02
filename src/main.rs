@@ -10,6 +10,7 @@ mod checks;
 mod config;
 mod dlna;
 mod group;
+mod hdmi;
 mod link;
 mod mqtt;
 mod net;
@@ -30,7 +31,8 @@ fn main() {
         log::error!("cannot create data dir {}: {e}", data_dir.display());
     }
     // Before any thread starts: become a normal user when that is safe. Then read the
-    // settings as that user (the files are now theirs).
+    // settings as that user (the files are now theirs). The HDMI helper keeps root first.
+    hdmi::start_helper();
     let privilege = privilege::drop_root(&data_dir, config::Config::peek_http_port(&data_dir));
     let cfg = config::Config::load(&data_dir);
     cfg.save(&data_dir);
@@ -38,6 +40,7 @@ fn main() {
 
     let (app, bt_rx) = app::App::new(data_dir, cfg.clone(), privilege);
     app.restore_default_volumes();
+    hdmi::sync(&app);
 
     // One thread for all control work; audio runs on its own threads.
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
