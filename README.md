@@ -81,6 +81,19 @@ In the app store [rosenkolev/app-store](https://github.com/rosenkolev/app-store)
 - **CasaOS:** **App Store > More apps > Add source**, `https://github.com/rosenkolev/app-store/archive/refs/heads/main.zip`
 - **Docker Apps** (Home Assistant): add the app store repository `https://github.com/rosenkolev/app-store`, format CasaOS
 
+## With bluetooth-to-hdmi-cec on the same host
+
+[bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) controls the TV
+and receiver. Both apps use the host's Bluetooth adapter, so phones see one device for audio
+and keys.
+
+- Set `BT_NAME` here only, for example `My NAS`. Leave the gateway's Bluetooth name empty: it
+  keeps this name.
+- This app pairs phones; the gateway's **Pair a phone** opens the pairing window here.
+- Both apps use the same MQTT broker and the same variables (`MQTT_HOST`, `MQTT_PORT`,
+  `MQTT_USERNAME`, `MQTT_PASSWORD`, `BT_ADAPTER`, `PUID`, `PGID`). MQTT is on by default in
+  both, so they find each other without extra settings.
+
 ## Before you start
 
 - **BlueZ** must run on the host (`bluetoothd`); almost every Linux has it.
