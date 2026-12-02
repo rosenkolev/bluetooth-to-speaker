@@ -213,6 +213,9 @@ impl Config {
             cfg.mqtt.enabled = true;
             cfg.mqtt.host = v;
         }
+        if let Ok(v) = std::env::var("MQTT_ENABLED") {
+            cfg.mqtt.enabled = !matches!(v.trim().to_lowercase().as_str(), "false" | "0" | "no" | "off");
+        }
         if let Ok(v) = std::env::var("MQTT_PORT") {
             if let Ok(p) = v.parse() {
                 cfg.mqtt.port = p;

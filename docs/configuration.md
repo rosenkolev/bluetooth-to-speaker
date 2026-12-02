@@ -52,8 +52,10 @@ web UI owns these settings. The other variables apply on every start.
 | `BT_OUTPUT` | Outputs, separated by `;` (device names contain commas) (first start) |
 | `BT_ADAPTER` | Bluetooth adapter |
 | `HTTP_PORT` | Web UI port |
-| `MQTT_HOST` | MQTT broker; setting it turns MQTT on |
+| `MQTT_HOST` | MQTT broker; setting it turns MQTT on. MQTT is set only here or in the settings file, not in the web UI |
 | `MQTT_PORT`, `MQTT_USERNAME`, `MQTT_PASSWORD` | MQTT settings |
+| `MQTT_ENABLED` | `false` turns MQTT off |
+| `WEB_PASSWORD` | Password for the web UI; empty: none. As a Home Assistant add-on, the `web_password` option; the sidebar page never asks for it |
 | `ADVERTISE_IP` | IP address announced to DLNA controllers, when the automatic choice is wrong |
 | `DATA_DIR` | Settings folder (default `/data`) |
 | `PUID`, `PGID` | User and group the app runs as (default: the data folder's owner, else 1000) |

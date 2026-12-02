@@ -25,3 +25,8 @@ panel_icon: mdi:speaker-bluetooth
 panel_title: Speaker
 services:
   - mqtt:want
+# Only for opening the page directly on port 8780; the sidebar page never asks for it.
+options:
+  web_password: ""
+schema:
+  web_password: password?

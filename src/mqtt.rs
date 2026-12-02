@@ -74,6 +74,7 @@ pub async fn run(app: Arc<App>) {
             Ok(Event::Incoming(Packet::ConnAck(_))) => {
                 log::info!("mqtt connected to {}:{}", cfg.mqtt.host, cfg.mqtt.port);
                 app.clear_problem("mqtt");
+                *app.mqtt_broker.lock().unwrap() = Some(format!("{}:{}", cfg.mqtt.host, cfg.mqtt.port));
                 // In its own task: publishing waits for room in the client queue, which only
                 // this loop empties. Awaiting it here could block the loop on itself.
                 let (app, client) = (app.clone(), client.clone());
@@ -166,6 +167,7 @@ pub async fn run(app: Arc<App>) {
             }
             Ok(_) => {}
             Err(e) => {
+                *app.mqtt_broker.lock().unwrap() = None;
                 log::debug!("mqtt: {e}");
                 let auth = matches!(
                     &e,

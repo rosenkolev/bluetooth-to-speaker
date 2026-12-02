@@ -129,6 +129,8 @@ pub struct App {
     pub gateways: Mutex<crate::link::Gateways>,
     /// MQTT client and base topic, once connected.
     pub mqtt: Mutex<Option<(rumqttc::AsyncClient, String)>>,
+    /// The broker ("host:port") while connected.
+    pub mqtt_broker: Mutex<Option<String>>,
 }
 
 /// Main volume 0..100 to the AVRCP absolute volume 0..127, and back. Rounded so that
@@ -172,6 +174,7 @@ impl App {
             park_seq: AtomicU64::new(0),
             gateways: Mutex::new(Default::default()),
             mqtt: Mutex::new(None),
+            mqtt_broker: Mutex::new(None),
         });
         (app, bt_rx)
     }
@@ -462,6 +465,8 @@ impl App {
             })).collect::<Vec<_>>(),
             "status": status,
             "problems": self.problems(),
+            "mqtt": { "enabled": cfg.mqtt.enabled, "broker": self.mqtt_broker.lock().unwrap().clone() },
+            "password": !crate::web::password().is_empty(),
             "stats": {
                 "packets": self.stats.packets.load(Ordering::Relaxed),
                 "decode_errors": self.stats.decode_errors.load(Ordering::Relaxed),

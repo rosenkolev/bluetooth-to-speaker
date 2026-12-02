@@ -97,7 +97,7 @@ nothing on the HDMI port takes it.
 
 ### Keep HDMI on
 
-When nothing above helps, turn on **Keep HDMI on** in the settings (also a switch in Home
+When nothing above helps, turn on **Force keep HDMI ON** in **Outputs** (also a switch in Home
 Assistant). It applies to every enabled HDMI output.
 
 **Why.** An HDMI receiver tells the board "I am here" with a hot-plug signal, and sends its
@@ -183,8 +183,9 @@ ufw's.
 
 ## Home Assistant entities are missing
 
-MQTT is off, or the broker refuses the app. Set the broker in **Settings > MQTT** in the
-web UI (the add-on finds the Mosquitto add-on by itself). See
+MQTT is off, or the broker refuses the app. Set the broker with `MQTT_HOST`,
+`MQTT_USERNAME` and `MQTT_PASSWORD` (the add-on finds the Mosquitto add-on by itself).
+**Diagnostics** in the web UI shows the connection. See
 [Home Assistant](home-assistant.md).
 
 ## Home Assistant does not find the DLNA player

@@ -2,7 +2,7 @@
 
 use crate::app::{App, BtCmd};
 use crate::config::{safe_alsa_device, safe_alsa_mixer, Config};
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -31,6 +31,7 @@ pub async fn run(app: Arc<App>) {
         .route("/api/checks", post(run_checks))
         .route("/api/links", get(links).put(put_links))
         .layer(axum::middleware::from_fn(web_ui_only))
+        .layer(axum::middleware::from_fn(password_check))
         .with_state(app.clone());
     let router = if app.cfg().dlna.enabled { router.merge(crate::dlna::router(app.clone())) } else { router };
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
@@ -41,9 +42,51 @@ pub async fn run(app: Arc<App>) {
         }
     };
     log::info!("web UI on http://0.0.0.0:{port}");
-    if let Err(e) = axum::serve(listener, router).await {
+    let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    if let Err(e) = axum::serve(listener, service).await {
         log::error!("web server: {e}");
     }
+}
+
+/// Web UI password: `WEB_PASSWORD`, else the Home Assistant app option `web_password`.
+/// Empty: none.
+pub fn password() -> &'static str {
+    static PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PASSWORD.get_or_init(|| {
+        let env = std::env::var("WEB_PASSWORD").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        env.or_else(|| {
+            let dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/data".into());
+            let text = std::fs::read_to_string(std::path::Path::new(&dir).join("options.json")).ok()?;
+            let options: serde_json::Value = serde_json::from_str(&text).ok()?;
+            options.get("web_password")?.as_str().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        })
+        .unwrap_or_default()
+    })
+}
+
+/// Home Assistant's ingress proxy on the Supervisor network: its users are logged in already.
+const INGRESS_PROXY: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::new(172, 30, 32, 2));
+
+/// With a password, every API call needs it (`Authorization: Bearer`), except through Home
+/// Assistant ingress. Ingress is known by the proxy's address, never by a header.
+async fn password_check(req: Request, next: Next) -> Response {
+    let wanted = password();
+    if wanted.is_empty() || !req.uri().path().starts_with("/api/") {
+        return next.run(req).await;
+    }
+    let peer = req.extensions().get::<ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
+    let ingress = std::env::var("SUPERVISOR_TOKEN").is_ok() && peer == Some(INGRESS_PROXY);
+    let given =
+        req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+    if ingress || given.is_some_and(|g| same(g, wanted)) {
+        return next.run(req).await;
+    }
+    (StatusCode::UNAUTHORIZED, "password required").into_response()
+}
+
+/// Compare secrets in time that does not depend on where they differ.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Header the web UI sends with every API call.
@@ -121,18 +164,12 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
     let old = app.cfg();
     // Links have their own endpoint; a settings page loaded earlier must not overwrite them.
     new.links = old.links.clone();
-    if new.mqtt.password == "********" {
-        new.mqtt.password = old.mqtt.password.clone();
-    }
+    // MQTT comes from the environment or the file, not from the web UI.
+    new.mqtt = old.mqtt.clone();
     let restart_needed = new.adapter != old.adapter
         || new.max_bitpool != old.max_bitpool
         || new.http_port != old.http_port
-        || new.dlna.enabled != old.dlna.enabled
-        || new.mqtt.enabled != old.mqtt.enabled
-        || new.mqtt.host != old.mqtt.host
-        || new.mqtt.port != old.mqtt.port
-        || new.mqtt.username != old.mqtt.username
-        || new.mqtt.password != old.mqtt.password;
+        || new.dlna.enabled != old.dlna.enabled;
     if new.name != old.name {
         let _ = app.bt_tx.send(BtCmd::Rename(new.name.clone()));
     }
