@@ -78,7 +78,7 @@ details summary{cursor:pointer;color:var(--mute)}
       <div class="sub">All outputs that are on play at the same time. Delay lines up fast outputs with slow ones (TVs add 50–150 ms).</div>
       <div style="overflow-x:auto"><table id="c_outs" style="width:100%;border-collapse:collapse;font-size:14px">
         <thead><tr class="sub"><th style="text-align:left">On</th><th style="text-align:left">Name</th><th>Delay ms</th><th>Default volume</th><th>Volume control</th></tr></thead><tbody></tbody></table></div>
-      <label><input type="checkbox" id="c_keephdmi"> Keep HDMI on</label>
+      <label><input type="checkbox" id="c_keepHdmi"> Keep HDMI on</label>
       <div class="sub" style="margin:-4px 0 8px 26px">For receivers that drop HDMI in standby or on input change. Changes the host's HDMI port settings until reboot or turned off; turn off before rewiring. <a href="https://github.com/rosenkolev/bluetooth-to-speaker/blob/main/docs/troubleshooting.md#keep-hdmi-on" target="_blank" rel="noopener">More</a></div>
       <label><input type="checkbox" id="c_restore"> Reset output volumes to their defaults when playback starts after 5 minutes of silence</label>
       <div class="row" style="margin-top:14px"><button class="primary" type="submit">Save</button><span class="sub saved"></span></div>
@@ -194,7 +194,7 @@ async function loadCfg(){
     <td><input type="number" min="0" max="2000" step="10" value="${r.delay_ms}" style="width:90px"></td>
     <td><input type="number" min="0" max="100" value="${r.default_volume}" style="width:80px"></td>
     <td><select>${opts.map(o=>`<option value="${esc(o[0])}" ${o[0]===r.mixer?'selected':''}>${esc(o[1])}</option>`).join('')}</select></td></tr>`}).join('');
-  $('c_restore').checked=cfg.restore_default_volumes;$('c_keephdmi').checked=cfg.keep_hdmi_on;
+  $('c_restore').checked=cfg.restore_default_volumes;$('c_keepHdmi').checked=cfg.keep_hdmi_on;
   $('c_name').value=cfg.name;$('c_bitpool').value=[35,45,53].includes(cfg.max_bitpool)?cfg.max_bitpool:35;
   $('c_latency').value=cfg.latency_ms;$('c_maxvol').value=cfg.max_volume;$('c_window').value=cfg.pairing_window_secs;
   $('c_multipoint').checked=cfg.multipoint;$('c_reconnect').checked=cfg.reconnect_on_start;$('c_resume').checked=cfg.resume_bluetooth;$('c_dlna').checked=cfg.dlna.enabled;
@@ -206,7 +206,7 @@ async function save(e){
     return {device:tr.dataset.dev,enabled:inp[0].checked,name:inp[1].value,delay_ms:+inp[2].value,
       volume:+tr.dataset.vol,default_volume:+inp[3].value,mixer:tr.querySelector('select').value}})
     .filter(o=>o.enabled||cfg.outputs.some(c=>c.device===o.device));
-  cfg.restore_default_volumes=$('c_restore').checked;cfg.keep_hdmi_on=$('c_keephdmi').checked;
+  cfg.restore_default_volumes=$('c_restore').checked;cfg.keep_hdmi_on=$('c_keepHdmi').checked;
   Object.assign(cfg,{name:$('c_name').value,outputs,max_bitpool:+$('c_bitpool').value,latency_ms:+$('c_latency').value,
     max_volume:+$('c_maxvol').value,pairing_window_secs:+$('c_window').value,multipoint:$('c_multipoint').checked,reconnect_on_start:$('c_reconnect').checked,
     resume_bluetooth:$('c_resume').checked,volume:+$('vol').value});

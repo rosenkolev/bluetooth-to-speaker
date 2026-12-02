@@ -131,7 +131,7 @@ above.
 
 - It changes the host's HDMI port settings until a reboot or until the setting is turned
   off. Nothing is written to the boot configuration, so a reboot always gives the normal
-  behaviour back.
+  behavior back.
 - A different TV or screen plugged into such a port gets the learned receiver's formats, and
   the port counts as connected even with nothing plugged in. Turn the setting off before you
   rewire, then turn it on again and play once, so the app learns the new device.
