@@ -139,9 +139,8 @@ pub async fn run(app: Arc<App>) {
 }
 
 async fn bus_alive(conn: &Connection) -> bool {
-    dbus_call(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Peer", "Ping", &())
-        .await
-        .is_ok()
+    // GetId: every client may call it (some hosts refuse Peer.Ping to normal users).
+    dbus_call(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", &()).await.is_ok()
 }
 
 fn privilege_problems(app: &App) {

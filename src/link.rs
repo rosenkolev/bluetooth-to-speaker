@@ -29,6 +29,71 @@ pub struct Link {
     pub remote_keys: Option<RemoteKeys>,
     /// Device whose volume keys change the speaker volume (the gateway's virtual audio system).
     pub volume_keys: Option<String>,
+    /// Turn on and switch to this board when a phone connects or plays; put everything back
+    /// when it disconnects (or after 30 minutes of silence). The rules come from what the
+    /// gateway's port has (`auto_rules`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// Receiver input (1-8) the speaker's analog or optical cable is on; HDMI-CEC cannot
+    /// find it. Only when no output plays on the gateway's HDMI port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_input: Option<u8>,
+}
+
+/// The session the automatic rules open and close.
+const AUTO_SESSION: &str = "speaker-main";
+/// Silence that ends the automatic session while a phone stays connected.
+const AUTO_IDLE_SECS: u64 = 30 * 60;
+
+/// An enabled output of this speaker plays on the gateway's HDMI port (same HDMI address).
+pub fn plays_on(app: &App, g: &Gateway) -> bool {
+    let Some(address) = g.state.as_ref().and_then(|s| s.bus.physical_address.clone()) else { return false };
+    crate::hdmi::output_addresses(app).contains(&address)
+}
+
+/// Rules of a link with `auto`: open the session on connect and play, close it on
+/// disconnect and after long silence. On the board's own HDMI port the receiver selects the
+/// board (System Audio with its address), or the TV does when there is no receiver. On
+/// another port only the receiver turns on, to the input set by hand.
+fn auto_rules(app: &App, link: &Link) -> Vec<Rule> {
+    let Some(g) = app.gateways.lock().unwrap().get(&link.gateway).cloned() else { return Vec::new() };
+    let has = |id: &str| g.devices.as_ref().is_some_and(|d| d.devices.iter().any(|x| x.id == id));
+    let on = |device: &str| Target { device: device.into(), power: Some("on".into()), ..Default::default() };
+    let targets = match (plays_on(app, &g), has("audio")) {
+        (true, true) => vec![Target { system_audio: Some("on".into()), ..on("audio") }],
+        (true, false) if has("tv") => {
+            vec![on("tv"), Target { device: "bus".into(), source: Some("board".into()), ..Default::default() }]
+        }
+        (false, true) => vec![Target { audio_input: link.audio_input.map(|n| format!("input:{n}")), ..on("audio") }],
+        _ => return Vec::new(),
+    };
+    let rule = |when: &str, action: Action, delay_secs: u64| Rule {
+        when: when.into(),
+        source: any(),
+        delay_secs,
+        action,
+        session: Some(AUTO_SESSION.into()),
+        restore: (action == Action::SessionEnd).then_some(true),
+        targets: if action == Action::SessionStart { targets.clone() } else { Vec::new() },
+    };
+    vec![
+        rule("phone_connected", Action::SessionStart, 0),
+        rule("playing", Action::SessionStart, 0),
+        rule("phone_disconnected", Action::SessionEnd, 0),
+        rule("idle", Action::SessionEnd, AUTO_IDLE_SECS),
+    ]
+}
+
+impl Link {
+    /// TV remote keys: set by hand, or the TV's with `auto`.
+    fn remote_device(&self) -> Option<&str> {
+        self.remote_keys.as_ref().map(|r| r.device.as_str()).or(self.auto.then_some("tv"))
+    }
+
+    /// Volume keys: set by hand, or the gateway's virtual audio system with `auto`.
+    fn volume_device(&self) -> Option<&str> {
+        self.volume_keys.as_deref().or(self.auto.then_some("board_audio"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,21 +195,17 @@ async fn machine_id() -> String {
     if let Some(id) = ID.get() {
         return id.clone();
     }
-    let id = async {
+    // Some hosts let only root ask the bus daemon; every D-Bus peer (BlueZ too) answers with
+    // the same id.
+    let ask = |dest: &'static str, path: &'static str| async move {
         let conn = zbus::Connection::system().await?;
-        let reply = conn
-            .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus.Peer"),
-                "GetMachineId",
-                &(),
-            )
-            .await?;
+        let reply = conn.call_method(Some(dest), path, Some("org.freedesktop.DBus.Peer"), "GetMachineId", &()).await?;
         reply.body().deserialize::<String>()
-    }
-    .await
-    .unwrap_or_default();
+    };
+    let id = match ask("org.freedesktop.DBus", "/org/freedesktop/DBus").await {
+        Ok(id) => id,
+        Err(_) => ask("org.bluez", "/").await.unwrap_or_default(),
+    };
     if !id.is_empty() {
         let _ = ID.set(id.clone());
     }
@@ -272,7 +333,7 @@ fn on_event(app: &App, gateway: &str, e: &peerlink::Event) {
         return;
     }
     let Some(link) = app.cfg().links.into_iter().find(|l| l.gateway == gateway) else { return };
-    if link.volume_keys.as_deref() == Some(device.as_str()) {
+    if link.volume_device() == Some(device.as_str()) {
         let v = app.volume();
         match key.as_str() {
             "volume_up" => app.set_volume(v.saturating_add(5).min(100), false),
@@ -290,7 +351,9 @@ fn on_event(app: &App, gateway: &str, e: &peerlink::Event) {
         }
         return;
     }
-    let wanted = link.remote_keys.as_ref().is_some_and(|r| &r.device == device && r.keys.contains(key));
+    let keys =
+        link.remote_keys.as_ref().map(|r| r.keys.clone()).unwrap_or_else(|| AUTO_KEYS.map(String::from).to_vec());
+    let wanted = link.remote_device() == Some(device.as_str()) && keys.contains(key);
     // Media keys reach the phone; DLNA playback has its own controller.
     if !wanted || playback(app) == "idle" || app.output.current() == Source::Network {
         return;
@@ -354,10 +417,18 @@ fn publish_events(app: &App, events: Vec<(&str, serde_json::Value)>) {
     }
 }
 
+/// Remote keys that control playback.
+const AUTO_KEYS: [&str; 5] = ["play", "pause", "stop", "next", "previous"];
+
 /// The gateway's virtual audio system shows the speaker's volume on the TV.
-fn report_volume(app: &Arc<App>, volume: u8) {
+pub fn report_volume(app: &Arc<App>, volume: u8) {
     for link in app.cfg().links {
-        if let Some(device) = link.volume_keys {
+        if let Some(device) = link.volume_device().map(String::from) {
+            // Only to a device the gateway has (a port without the virtual audio system has none).
+            let known = app.gateways.lock().unwrap().get(&link.gateway).and_then(|g| g.devices.clone());
+            if !known.is_some_and(|d| d.devices.iter().any(|x| x.id == device)) {
+                continue;
+            }
             let target = Target { device, volume: Some(peerlink::Volume::Level(volume)), ..Default::default() };
             let mut cmd = Command::new(id(), node(app), Action::Apply);
             cmd.reply = false;
@@ -369,7 +440,8 @@ fn report_volume(app: &Arc<App>, volume: u8) {
 
 fn fire(app: &Arc<App>, when: &str, source: Option<Source>) {
     for link in app.cfg().links {
-        for rule in link.rules.iter().filter(|r| r.when == when) {
+        let auto = if link.auto { auto_rules(app, &link) } else { Vec::new() };
+        for rule in link.rules.iter().chain(&auto).filter(|r| r.when == when) {
             let source_ok = match (rule.source.as_str(), source) {
                 ("bluetooth", Some(s)) => s == Source::Bluetooth,
                 ("network", Some(s)) => s == Source::Network,

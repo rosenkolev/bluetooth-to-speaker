@@ -80,8 +80,8 @@ details.out summary{color:var(--fg)}details.out[open] .fields{border-top:1px sol
 
   <div class="card" id="linkCard" hidden>
     <h2>HDMI-CEC</h2>
-    <div class="sub">TV and receiver through bluetooth-to-hdmi-cec on the same MQTT broker.</div>
-    <div id="links"></div>
+    <div class="sub">HDMI ports that bluetooth-to-hdmi-cec reports over MQTT. Switch on: when a phone connects or plays, the receiver (or the TV without one) turns on and switches to this board. When the phone disconnects, or after 30 minutes of silence, everything goes back as it was.</div>
+    <ul id="links" style="margin-top:8px"></ul>
     <div class="row" style="margin-top:14px"><button class="primary" onclick="saveLinks()">Save</button><span class="sub" id="linksSaved"></span></div>
   </div>
 
@@ -100,7 +100,7 @@ details.out summary{color:var(--fg)}details.out[open] .fields{border-top:1px sol
     <h2>Settings</h2>
     <form id="cfg" onsubmit="save(event)">
       <div class="grid">
-        <div><label for="c_name">Bluetooth name</label><input id="c_name" required maxlength="40"></div>
+        <div><label>Bluetooth name</label><div class="row" style="margin-top:4px"><b id="c_name" class="grow"></b><button type="button" onclick="rename()">Change</button></div></div>
         <div><label for="c_bitpool">Quality</label>
           <select id="c_bitpool"><option value="35">Wi-Fi friendly (bitpool 35)</option><option value="45">Balanced (45)</option><option value="53">Max quality (53)</option></select></div>
         <div><label for="c_latency">Buffer (ms)</label><input id="c_latency" type="number" min="40" max="1000" step="10"></div>
@@ -135,6 +135,9 @@ async function restoreVols(){await api('outputs/restore',{method:'POST'});await 
 async function media(a){await api('media/'+a,{method:'POST'})}
 async function pair(){await api($('pairbtn').dataset.open?'pair/cancel':'pair',{method:'POST'});refresh()}
 async function dev(a,act){if(act==='remove'&&!confirm('Forget this phone?'))return;await api('devices/'+a+'/'+act,{method:'POST'});setTimeout(refresh,500)}
+// The adapter's name: phones see it for the speaker and bluetooth-to-hdmi-cec alike.
+async function rename(){const n=prompt('Bluetooth name',cfg.name);if(!n||!n.trim())return;
+  await api('bluetooth-name',{method:'POST',body:JSON.stringify({name:n.trim()})});$('c_name').textContent=n.trim()}
 async function checkAgain(){$('checkbtn').disabled=true;await api('checks',{method:'POST'});setTimeout(()=>{$('checkbtn').disabled=false;refresh()},2500)}
 async function copyFix(btn){const t=btn.previousElementSibling.textContent;try{await navigator.clipboard.writeText(t);btn.textContent='Copied'}catch(e){btn.textContent='Select and copy'}setTimeout(()=>btn.textContent='Copy',2000)}
 let lastProblems='';
@@ -148,7 +151,7 @@ function showProblems(list){
 async function refresh(){
   let s; try{s=await (await api('state')).json()}catch(e){$('bt').textContent='offline';$('bt').className='pill bad';return}
   const st=s.status;
-  $('name').textContent=s.name;
+  $('name').textContent=s.name;$('c_name').textContent=s.name;
   const src=s.source==='bluetooth'?'Bluetooth':s.source==='network'?'Home Assistant':'Idle';
   const errors=(s.problems||[]).filter(p=>p.level==='error').length;
   $('bt').textContent=!st.bluez_ok?'BlueZ not reachable':!st.adapter_ok?'No adapter':errors?'Needs setup':src;
@@ -218,7 +221,7 @@ async function loadCfg(fill=true){
       <label>Volume control <select data-k="mixer">${opts.map(o=>`<option value="${esc(o[0])}" ${o[0]===r.mixer?'selected':''}>${esc(o[1])}</option>`).join('')}</select></label>
     </div></details>`}).join('');
   $('c_restore').checked=cfg.restore_default_volumes;$('c_keepHdmi').checked=cfg.keep_hdmi_on;
-  $('c_name').value=cfg.name;$('c_bitpool').value=[35,45,53].includes(cfg.max_bitpool)?cfg.max_bitpool:35;
+  $('c_name').textContent=cfg.name;$('c_bitpool').value=[35,45,53].includes(cfg.max_bitpool)?cfg.max_bitpool:35;
   $('c_latency').value=cfg.latency_ms;$('c_maxvol').value=cfg.max_volume;$('c_window').value=cfg.pairing_window_secs;
   $('c_multipoint').checked=cfg.multipoint;$('c_reconnect').checked=cfg.reconnect_on_start;$('c_resume').checked=cfg.resume_bluetooth;$('c_dlna').checked=cfg.dlna.enabled;
 }
@@ -230,7 +233,7 @@ async function save(e){
       volume:now?now.volume:100,default_volume:Math.min(100,Math.max(0,+f('def').value)),mixer:f('mixer').value}})
     .filter(o=>o.enabled||cfg.outputs.some(c=>c.device===o.device));
   cfg.restore_default_volumes=$('c_restore').checked;cfg.keep_hdmi_on=$('c_keepHdmi').checked;
-  Object.assign(cfg,{name:$('c_name').value,outputs,max_bitpool:+$('c_bitpool').value,latency_ms:+$('c_latency').value,
+  Object.assign(cfg,{outputs,max_bitpool:+$('c_bitpool').value,latency_ms:+$('c_latency').value,
     max_volume:+$('c_maxvol').value,pairing_window_secs:+$('c_window').value,multipoint:$('c_multipoint').checked,reconnect_on_start:$('c_reconnect').checked,
     resume_bluetooth:$('c_resume').checked,volume:+$('vol').value});
   cfg.dlna.enabled=$('c_dlna').checked;
@@ -245,7 +248,7 @@ async function save(e){
 let linkData=null,linkKey='';
 async function loadLinks(){
   let d;try{d=await (await api('links')).json()}catch(e){return}
-  const key=JSON.stringify(d.gateways.map(g=>[g.info.node,g.online,g.devices,g.last_error]));
+  const key=JSON.stringify(d.gateways.map(g=>[g.info.node,g.online,g.devices,g.last_error,g.plays_on]));
   if(key===linkKey&&linkData)return;
   if(linkData&&$('links').contains(document.activeElement))return; // do not redraw while editing
   linkKey=key;linkData=d;renderLinks();
@@ -253,76 +256,31 @@ async function loadLinks(){
 function renderLinks(){
   const gws=linkData.gateways;$('linkCard').hidden=!gws.length;
   $('links').innerHTML=gws.map(g=>{
-    const l=linkData.links.find(x=>x.gateway===g.info.node)||{rules:[]};
-    const devs=((g.devices||{}).devices||[]);
-    // Without a device list nothing can be shown, so nothing is saved for this gateway.
-    if(!devs.length)return `<div class="prob"><div class="row"><b class="grow">${esc(g.info.name)}</b><span class="pill ${g.online?'ok':'bad'}">${g.online?'online':'offline'}</span></div><div class="sub">Waiting for its device list.</div></div>`;
-    const rule=w=>l.rules.find(r=>managed(r)&&r.when===w);
-    const start=rule('playing'),idle=rule('idle'),conn=rule('phone_connected'),disc=rule('phone_disconnected');
-    const st=(start&&start.targets)||[];
-    const has=(id,k,v)=>st.some(t=>t.device===id&&t[k]===v);
-    const power=devs.filter(d=>d.capabilities.power);
-    const audio=devs.find(d=>d.capabilities.system_audio);
-    const bus=devs.find(d=>d.id==='bus');
-    const src=(st.find(t=>t.device==='bus')||{}).source||'';
-    const idleMode=!idle?'nothing':idle.action==='session.end'?'restore':'standby';
-    const remote=devs.filter(d=>d.capabilities.remote&&d.id!=='board_audio');
-    const box=(k,id,checked,text)=>`<label class="switch"><input type="checkbox" data-k="${k}" data-d="${esc(id)}" ${checked?'checked':''}><span>${esc(text)}</span></label>`;
-    return `<div class="prob" data-g="${esc(g.info.node)}" data-devs="${esc(JSON.stringify(devs.map(d=>d.id)))}">
-      <div class="row"><b class="grow">${esc(g.info.name)}</b><span class="pill ${g.online?'ok':'bad'}">${g.online?'online':'offline'}</span></div>
-      ${g.last_error?`<div class="sub" style="color:var(--bad)">${esc(g.last_error)}</div>`:''}
-      <label>When a phone connects</label>
-      ${power.map(d=>box('con',d.id,((conn&&conn.targets)||[]).some(t=>t.device===d.id),'Turn on '+d.name)).join('')}
-      <label>When playback starts</label>
-      ${power.map(d=>box('on',d.id,has(d.id,'power','on'),'Turn on '+d.name)).join('')}
-      ${audio?box('sa',audio.id,has(audio.id,'system_audio','on'),'Sound from this board on '+audio.name+' (the TV stays off)'):''}
-      ${bus&&bus.capabilities.source?`<label>Switch the HDMI source to</label><select data-k="src"><option value="">Do not switch</option>${bus.capabilities.source.options.map(o=>`<option value="${esc(o.id)}" ${o.id===src?'selected':''}>${esc(o.name)}</option>`).join('')}</select>`:''}
-      <div class="grid"><div><label>When idle for (s)</label><input type="number" data-k="delay" min="0" max="3600" value="${idle?idle.delay_secs:30}"></div>
-      <div><label>Then</label><select data-k="idle">
-        <option value="restore" ${idleMode==='restore'?'selected':''}>Put everything back as it was</option>
-        <option value="standby" ${idleMode==='standby'?'selected':''}>Turn those devices off</option>
-        <option value="nothing" ${idleMode==='nothing'?'selected':''}>Do nothing</option></select></div></div>
-      <label>When the phone disconnects</label>
-      ${power.map(d=>box('off',d.id,((disc&&disc.targets)||[]).some(t=>t.device===d.id),'Turn off '+d.name)).join('')}
-      ${remote.length?`<label>Remote keys (play, pause, next, previous) from</label><select data-k="remote"><option value="">None</option>${remote.map(d=>`<option value="${esc(d.id)}" ${l.remote_keys&&l.remote_keys.device===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`:''}
-      ${devs.some(d=>d.id==='board_audio')?box('vol','board_audio',l.volume_keys==='board_audio','TV volume keys change this speaker\'s volume'):''}
-    </div>`}).join('');
+    const l=linkData.links.find(x=>x.gateway===g.info.node)||{};
+    const devs=((g.devices||{}).devices||[]).filter(d=>d.id!=='bus'&&d.id!=='board_audio');
+    // An analog or optical cable: HDMI-CEC cannot find the receiver input, so it is set here.
+    const input=!g.plays_on&&devs.some(d=>d.id==='audio')?`<label style="flex-basis:100%;display:flex;gap:8px;align-items:center;margin:6px 0 0;color:var(--fg)">Receiver input
+      <select data-k="input" style="width:auto"><option value="">Do not switch</option>${[1,2,3,4,5,6,7,8].map(n=>`<option ${l.audio_input===n?'selected':''}>${n}</option>`).join('')}</select>
+      <span class="sub">For an analog or optical cable: HDMI-CEC cannot find these inputs.</span></label>`:'';
+    const about=[devs.map(d=>d.name).join(' · ')||'Waiting for its devices',g.plays_on?'this speaker plays on this HDMI port':''].filter(Boolean).join(' · ');
+    return `<li data-g="${esc(g.info.node)}" style="flex-wrap:wrap"><span class="grow"><b>${esc(g.info.name)}</b><br><span class="sub">${esc(about)}</span>
+      ${g.last_error?`<br><span class="sub" style="color:var(--bad)">${esc(g.last_error)}</span>`:''}</span>
+      <span class="pill ${g.online?'ok':'bad'}">${g.online?'online':'offline'}</span>
+      <label class="switch" style="margin:0"><input type="checkbox" data-k="auto" ${l.auto?'checked':''} aria-label="Turn on and switch to this board"></label>${input}</li>`}).join('');
 }
-// Rules this panel shows and rewrites; any other rule (edited by hand) is kept as it is.
+// Rules the earlier version of this page wrote; any other rule (edited by hand) is kept.
 const managed=r=>['idle','phone_connected','phone_disconnected'].includes(r.when)||(r.when==='playing'&&(r.source||'any')==='any');
 async function saveLinks(){
   const shown=[...document.querySelectorAll('#links [data-g]')];
-  const kept=linkData.links.filter(l=>!shown.some(e=>e.dataset.g===l.gateway));
-  const links=shown.map(e=>{
+  const links=linkData.links.filter(l=>!shown.some(e=>e.dataset.g===l.gateway));
+  shown.forEach(e=>{
     const old=linkData.links.find(l=>l.gateway===e.dataset.g)||{rules:[]};
-    const devIds=JSON.parse(e.dataset.devs);
-    const q=k=>[...e.querySelectorAll(`[data-k="${k}"]`)];
-    const v=k=>(q(k)[0]||{}).value;
-    const targets={};const t=id=>targets[id]=targets[id]||{device:id};
-    // Settings for devices that are not in the list right now (unplugged) stay.
-    const oldStart=old.rules.find(r=>managed(r)&&r.when==='playing');
-    ((oldStart&&oldStart.targets)||[]).filter(x=>!devIds.includes(x.device)).forEach(x=>targets[x.device]=x);
-    q('on').filter(c=>c.checked).forEach(c=>t(c.dataset.d).power='on');
-    // Actions for devices not in the list right now (unplugged) stay too.
-    const kept=when=>((old.rules.find(r=>managed(r)&&r.when===when)||{}).targets||[]).filter(x=>!devIds.includes(x.device));
-    q('sa').filter(c=>c.checked).forEach(c=>t(c.dataset.d).system_audio='on');
-    if(v('src'))t('bus').source=v('src');
-    const start=Object.values(targets),mode=v('idle'),delay=+v('delay')||0,rules=[];
-    if(start.length)rules.push({when:'playing',action:mode==='restore'?'session.start':'apply',session:mode==='restore'?'speaker-main':undefined,targets:start});
-    if(start.length&&mode==='restore')rules.push({when:'idle',delay_secs:delay,action:'session.end',session:'speaker-main',restore:true});
-    const turnedOn=start.filter(x=>x.power==='on').map(x=>({device:x.device,power:'standby'}));
-    if(mode==='standby'&&turnedOn.length)rules.push({when:'idle',delay_secs:delay,action:'apply',targets:turnedOn});
-    const on=[...q('con').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'on'})),...kept('phone_connected')];
-    if(on.length)rules.push({when:'phone_connected',action:'apply',targets:on});
-    const off=[...q('off').filter(c=>c.checked).map(c=>({device:c.dataset.d,power:'standby'})),...kept('phone_disconnected')];
-    if(off.length)rules.push({when:'phone_disconnected',action:'apply',targets:off});
-    rules.push(...old.rules.filter(r=>!managed(r)));
-    const remote=q('remote').length?v('remote'):(old.remote_keys||{}).device;
-    const volume=q('vol').length?q('vol').some(c=>c.checked):old.volume_keys==='board_audio';
-    return {gateway:e.dataset.g,rules,remote_keys:remote?{device:remote,keys:['play','pause','stop','next','previous']}:null,
-      volume_keys:volume?'board_audio':null};
+    const input=e.querySelector('[data-k="input"]');
+    // The switch replaces the rules this page used to write; rules edited by hand stay.
+    links.push({...old,gateway:e.dataset.g,rules:(old.rules||[]).filter(r=>!managed(r)),
+      auto:e.querySelector('[data-k="auto"]').checked,audio_input:input?(+input.value||null):(old.audio_input??null)});
   });
-  const r=await api('links',{method:'PUT',body:JSON.stringify([...kept,...links])});
+  const r=await api('links',{method:'PUT',body:JSON.stringify(links)});
   $('linksSaved').textContent=r.ok?'Saved.':'Not saved.';setTimeout(()=>$('linksSaved').textContent='',4000);
   linkKey='';await loadLinks();
 }

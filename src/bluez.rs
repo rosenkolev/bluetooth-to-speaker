@@ -313,7 +313,11 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
         }
     }
     app.clear_problem("adapter");
-    set_prop(&conn, &adapter, IF_ADAPTER, "Alias", Variant::from(cfg.name.as_str())).await?;
+    // The Bluetooth name belongs to the adapter (BlueZ keeps it); the app only shows it and
+    // changes it when asked.
+    if let Some(alias) = get_prop(&conn, &adapter, IF_ADAPTER, "Alias").await.ok().and_then(|v| v_str(&v)) {
+        set_name(app, alias);
+    }
     set_prop(&conn, &adapter, IF_ADAPTER, "Discoverable", Variant::Bool(false)).await?;
     set_prop(&conn, &adapter, IF_ADAPTER, "Pairable", Variant::Bool(false)).await?;
     let address =
@@ -345,7 +349,7 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
         }
     }
 
-    log::info!("bluez ready: adapter {adapter} ({address}), name \"{}\"", cfg.name);
+    log::info!("bluez ready: adapter {adapter} ({address}), name \"{}\"", app.cfg().name);
     app.update_status(|s| {
         s.bluez_ok = true;
         s.adapter_ok = true;
@@ -408,6 +412,16 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
             return Ok(());
         }
     }
+}
+
+/// The adapter's name, as the speaker's name (Home Assistant, DLNA, the web UI).
+fn set_name(app: &App, alias: String) {
+    if alias.is_empty() || app.cfg().name == alias {
+        return;
+    }
+    app.cfg.write().unwrap().name = alias;
+    app.save_config();
+    app.notify();
 }
 
 impl Session<'_> {
@@ -506,6 +520,10 @@ impl Session<'_> {
                         self.app.update_status(|s| s.track = track);
                     }
                     IF_ADAPTER => {
+                        // Renamed here, by bluetooth-to-hdmi-cec or on the host.
+                        if let Some(alias) = changed.get("Alias").and_then(v_str) {
+                            set_name(self.app, alias);
+                        }
                         if changed.get("Powered").and_then(v_bool) == Some(false) {
                             self.app.set_problem(
                                 Problem::new(

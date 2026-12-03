@@ -29,7 +29,6 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      BT_NAME: "Bluetooth Speaker"
       # Outputs separated by ";" (or pick them in the web UI):
       # BT_OUTPUT: "plughw:CARD=rockchipes8316,DEV=0;plughw:CARD=rockchiphdmi0,DEV=0"
       # MQTT_HOST: "192.168.1.10"

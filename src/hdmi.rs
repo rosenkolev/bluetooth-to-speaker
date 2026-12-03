@@ -222,6 +222,39 @@ fn connector_for_eld(eld: &[u8]) -> Option<(String, Vec<u8>)> {
     (found.len() == 1).then(|| found.remove(0))
 }
 
+/// HDMI addresses ("1.3.0.0") of the ports the enabled outputs play on, from the EDIDs
+/// learned while they played. The same address as the gateway's on that port.
+pub fn output_addresses(app: &App) -> Vec<String> {
+    let learned = load_learned(app);
+    app.cfg()
+        .outputs
+        .iter()
+        .filter(|o| o.enabled)
+        .filter_map(|o| learned.get(&o.device))
+        .filter_map(|l| from_hex(&l.edid))
+        .filter_map(|edid| physical_address(&edid))
+        .collect()
+}
+
+/// The physical address in an EDID: the HDMI vendor block (IEEE OUI 00-0C-03) of a
+/// CTA-861 extension.
+fn physical_address(edid: &[u8]) -> Option<String> {
+    for block in edid.chunks(128).skip(1).filter(|b| b.len() == 128 && b[0] == 0x02) {
+        let end = (block[2] as usize).clamp(4, 127);
+        let mut i = 4;
+        while i < end {
+            let (tag, len) = (block[i] >> 5, (block[i] & 0x1f) as usize);
+            let data = block.get(i + 1..i + 1 + len)?;
+            if tag == 3 && len >= 5 && data[..3] == [0x03, 0x0c, 0x00] {
+                let (ab, cd) = (data[3], data[4]);
+                return Some(format!("{}.{}.{}.{}", ab >> 4, ab & 0xf, cd >> 4, cd & 0xf));
+            }
+            i += 1 + len;
+        }
+    }
+    None
+}
+
 fn learned_path(app: &App) -> PathBuf {
     app.data_dir.join("hdmi.json")
 }
@@ -340,6 +373,16 @@ pub fn sync(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edid_physical_address() {
+        let mut edid = vec![0u8; 256];
+        edid[128] = 0x02;
+        edid[130] = 12; // data blocks end
+        edid[132..138].copy_from_slice(&[0x65, 0x03, 0x0c, 0x00, 0x13, 0x00]);
+        assert_eq!(physical_address(&edid).as_deref(), Some("1.3.0.0"));
+        assert_eq!(physical_address(&edid[..128]), None);
+    }
 
     #[test]
     fn ports() {

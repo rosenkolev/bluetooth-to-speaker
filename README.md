@@ -87,8 +87,8 @@ In the app store [rosenkolev/app-store](https://github.com/rosenkolev/app-store)
 and receiver. Both apps use the host's Bluetooth adapter, so phones see one device for audio
 and keys.
 
-- Set `BT_NAME` here only, for example `My NAS`. Leave the gateway's Bluetooth name empty: it
-  keeps this name.
+- The Bluetooth name is the adapter's, so both apps show the same one. **Change** on either
+  web page renames it (by default it is the host's name).
 - This app pairs phones; the gateway's **Pair a phone** opens the pairing window here.
 - Both apps use the same MQTT broker and the same variables (`MQTT_HOST`, `MQTT_PORT`,
   `MQTT_USERNAME`, `MQTT_PASSWORD`, `BT_ADAPTER`, `PUID`, `PGID`). MQTT is on by default in

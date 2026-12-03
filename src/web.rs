@@ -29,6 +29,7 @@ pub async fn run(app: Arc<App>) {
         .route("/api/media/{action}", post(media))
         .route("/api/devices/{addr}/{action}", post(device))
         .route("/api/checks", post(run_checks))
+        .route("/api/bluetooth-name", post(bluetooth_name))
         .route("/api/links", get(links).put(put_links))
         .layer(axum::middleware::from_fn(web_ui_only))
         .layer(axum::middleware::from_fn(password_check))
@@ -192,9 +193,8 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
         || new.max_bitpool != old.max_bitpool
         || new.http_port != old.http_port
         || new.dlna.enabled != old.dlna.enabled;
-    if new.name != old.name {
-        let _ = app.bt_tx.send(BtCmd::Rename(new.name.clone()));
-    }
+    // The name is the adapter's: changed only with /api/bluetooth-name.
+    new.name = old.name.clone();
     let volume = new.volume;
     // Output volumes change live (sliders, Home Assistant): a form loaded earlier keeps them.
     let mut outputs = new.outputs.clone();
@@ -219,6 +219,14 @@ async fn put_config(State(app): State<Arc<App>>, Json(mut new): Json<Config>) ->
 /// Linked gateways and the rules for them.
 async fn links(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
     let gateways: Vec<crate::link::Gateway> = app.gateways.lock().unwrap().values().cloned().collect();
+    let gateways: Vec<serde_json::Value> = gateways
+        .iter()
+        .map(|g| {
+            let mut v = serde_json::to_value(g).unwrap_or_default();
+            v["plays_on"] = crate::link::plays_on(&app, g).into();
+            v
+        })
+        .collect();
     Json(serde_json::json!({ "links": app.cfg().links, "gateways": gateways }))
 }
 
@@ -229,10 +237,28 @@ async fn put_links(State(app): State<Arc<App>>, Json(links): Json<Vec<crate::lin
     app.cfg.write().unwrap().links = links;
     app.save_config();
     app.notify();
+    // TV volume keys just turned on: the TV shows the speaker's level at once.
+    crate::link::report_volume(&app, app.volume());
     StatusCode::NO_CONTENT
 }
 
 /// "Check again": run the setup checks now.
+#[derive(Deserialize)]
+struct NameReq {
+    name: String,
+}
+
+/// Rename the Bluetooth adapter. BlueZ keeps the name; the speaker and
+/// bluetooth-to-hdmi-cec both show it.
+async fn bluetooth_name(State(app): State<Arc<App>>, Json(req): Json<NameReq>) -> StatusCode {
+    let name: String = req.name.trim().chars().take(248).collect();
+    if name.is_empty() {
+        return StatusCode::BAD_REQUEST;
+    }
+    let _ = app.bt_tx.send(BtCmd::Rename(name));
+    StatusCode::NO_CONTENT
+}
+
 async fn run_checks(State(app): State<Arc<App>>) -> StatusCode {
     app.check_now.notify_one();
     StatusCode::NO_CONTENT

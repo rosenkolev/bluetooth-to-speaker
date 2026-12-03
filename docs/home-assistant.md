@@ -211,20 +211,22 @@ actions:
 ## Linked devices (TV and receiver)
 
 With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) on the
-same MQTT broker, the web UI shows an **HDMI-CEC** card, built from what its TV and receiver
-can do:
+same MQTT broker, the web UI shows an **HDMI-CEC** card with one row per HDMI port the
+gateway reports, and one switch each. Switched on:
 
-- **When a phone connects:** turn devices on, so the receiver is ready before the music.
-- **When playback starts:** turn devices on, take the sound from this board (the TV stays
-  off), switch the HDMI source.
-- **When idle:** put everything back as it was, turn those devices off, or do nothing. "Put
-  back" restores only what is still as the speaker left it: an input someone switched by hand
-  stays.
-- **When the phone disconnects:** turn devices off.
-- **Remote keys:** play, pause, next and previous on the TV remote control the phone.
-- **TV volume keys:** change the speaker volume (needs the gateway's virtual audio system).
+- **When a phone connects or plays:** the receiver turns on and switches to this board, with
+  the sound from this board and the TV off. Without a receiver, the TV turns on and switches
+  to this board. The speaker finds which HDMI port it plays on by itself (the HDMI address in
+  the EDID of its output's port is the gateway's address on that port).
+- **Receiver input:** only when no output of the speaker plays on that HDMI port (an analog
+  or optical cable into the receiver), since HDMI-CEC cannot find those inputs.
+- **When the phone disconnects, or after 30 minutes of silence:** everything goes back as it
+  was (the gateway's session). "Back" restores only what is still as the speaker left it: an
+  input someone switched by hand stays.
+- **Keys:** play, pause, next and previous on the TV remote control the phone; TV volume keys
+  change the speaker volume when the gateway acts as the sound system.
 
-The rules are kept in `links` in `config.json`. On a host where both apps run, the speaker
+The settings are kept in `links` in `config.json` (`auto`, `audio_input`); rules written there by hand still work. On a host where both apps run, the speaker
 pairs phones; bluetooth-to-hdmi-cec notices it and steps back by itself. Keep the speaker's
 `pairing_agent` at `default`.
 

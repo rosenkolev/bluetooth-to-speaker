@@ -43,12 +43,12 @@ Environment variables override them at start-up.
 
 ## Environment variables
 
-`BT_NAME` and `BT_OUTPUT` are starting values: they apply on the first start only, then the
-web UI owns these settings. The other variables apply on every start.
+`BT_OUTPUT` is a starting value: it applies on the first start only, then the web UI owns
+the outputs. The other variables apply on every start. The Bluetooth name is the adapter's
+(the host's name at first); **Change** in the web UI renames it, and BlueZ keeps it.
 
 | Variable | Description |
 | - | - |
-| `BT_NAME` | Bluetooth name (first start) |
 | `BT_OUTPUT` | Outputs, separated by `;` (device names contain commas) (first start) |
 | `BT_ADAPTER` | Bluetooth adapter |
 | `HTTP_PORT` | Web UI port |

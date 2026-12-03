@@ -187,9 +187,6 @@ impl Config {
         // Starting values from the environment, handy for compose files. Only on the first
         // start: afterwards the web UI owns these, and a restart must not undo its changes.
         if first_start {
-            if let Ok(v) = std::env::var("BT_NAME") {
-                cfg.name = v;
-            }
             // ALSA devices separated by ';' (device names contain commas), all enabled.
             if let Ok(v) = std::env::var("BT_OUTPUT") {
                 cfg.outputs = v
