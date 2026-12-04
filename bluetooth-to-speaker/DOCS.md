@@ -19,7 +19,7 @@ Home Assistant and Music Assistant play to it as a DLNA media player.
 - **DLNA player:** Home Assistant finds it automatically (**Settings > Devices & services**,
   **DLNA Digital Media Renderer**). Use it for TTS, the media browser and Music Assistant.
 - **MQTT entities:** with the Mosquitto add-on installed, the add-on connects by itself.
-  You get a Pair button, volume sliders per output, output switches, the connected phone
+  You get a Pairing switch, volume sliders per output, output switches, the connected phone
   and what is playing.
 
 ## Settings

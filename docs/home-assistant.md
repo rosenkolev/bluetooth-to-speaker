@@ -3,7 +3,7 @@
 There are two ways in, and you can use both:
 
 - **DLNA player:** a `media_player` entity. Home Assistant and Music Assistant play to it.
-- **MQTT:** buttons, sliders and sensors for everything else: pairing, outputs, the phone.
+- **MQTT:** switches, sliders and sensors for pairing, outputs and the phone.
 
 ## DLNA player
 
@@ -103,8 +103,7 @@ cards:
       - entity: switch.bluetooth_speaker_output_hdmi_tv
       - entity: number.bluetooth_speaker_volume_hdmi_tv
       - type: section
-      - entity: button.bluetooth_speaker_pair_new_phone
-      - entity: binary_sensor.bluetooth_speaker_pairing
+      - entity: switch.bluetooth_speaker_pairing
   - type: horizontal-stack
     cards:
       - type: button
@@ -138,11 +137,7 @@ All entities belong to one device, named after the speaker.
 
 | Entity | Description |
 | - | - |
-| `button` Pair new phone | Opens the pairing window |
-| `button` Stop pairing | Closes the pairing window |
-| `binary_sensor` Pairing | On while the speaker is visible |
-| `select` Phone | Paired phones; the phone buttons act on this one. Defaults to the phone that plays |
-| `button` Connect phone, Play from phone, Forget phone | Act on the phone chosen in **Phone** |
+| `switch` Pairing | On: visible to new phones for the pairing window. Off: hidden |
 | `number` Volume | Main volume |
 | `switch` Output *name* | Play on this output, one per output |
 | `number` Volume *name* | Volume of this output, one per output |
@@ -152,15 +147,8 @@ All entities belong to one device, named after the speaker.
 | `button` Play, Pause, Next track, Previous track | Control the phone |
 | `button` Disconnect phone | Disconnects the phone that plays |
 | `binary_sensor` Setup problem | On when the setup needs a fix; the `problems` attribute lists them |
-| `sensor` Setup problem details | The first problem, or `none`; the web UI shows the fix |
-| `button` Check setup again | Runs the setup checks now |
-| `button` Restore output volumes | Sets every output to its default volume |
-| `text` Bluetooth name | Name shown on phones |
-| `switch` Two phones at once, Reconnect last phone at start, Resume phone after network playback, Restore output volumes after a long pause | Settings |
-| `number` Maximum volume, Pairing window, Output buffer | Settings |
 
-Settings that need a restart (adapter, port, MQTT, DLNA, sound outputs) and the linked
-devices rules stay in the web UI. The web UI's JSON API is for the web UI only: it refuses
+Settings, paired phones and the HDMI-CEC links are in the web UI only. The web UI's JSON API is for the web UI only: it refuses
 Home Assistant, scripts and other web sites. Use these entities instead.
 
 Notify when the speaker needs attention:
@@ -177,7 +165,7 @@ automation:
       - action: persistent_notification.create
         data:
           title: Bluetooth speaker
-          message: "{{ states('sensor.bluetooth_speaker_setup_problem_details') }}. Open the speaker's web UI for the fix."
+          message: "{{ state_attr('binary_sensor.bluetooth_speaker_setup_problem', 'problems') | join(', ') }}. Open the speaker's web UI for the fix."
 ```
 
 ## Examples
