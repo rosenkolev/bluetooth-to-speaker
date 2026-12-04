@@ -34,7 +34,22 @@ first: `sudo chown -R 0:0 <data folder>`.
 ## The phone does not see the speaker
 
 The speaker is hidden on purpose. Press **Pair new phone** in the web UI (or the Home
-Assistant button); it is visible for 2 minutes.
+Assistant Pairing switch); it is visible for 2 minutes.
+
+## The phone sees the speaker but cannot connect or pair
+
+- **The phone forgot the speaker, the speaker did not forget the phone.** The phone then
+  connects and drops at once. Press **Pair new phone** and try again from the phone: after
+  two such drops in the pairing window, the speaker removes its old pairing and the phone
+  pairs fresh.
+- **The Bluetooth controller stopped taking connections.** Some controllers (Realtek, for
+  example on the Radxa ROCK 5B) do this after a while; the kernel log shows
+  `hci0: command 0x2042 tx timeout`. **Pair new phone** switches the adapter off and on
+  first (only when no phone is connected), which brings it back.
+- **Home Assistant's Bluetooth integration uses the same adapter.** Its constant scanning
+  is what usually stalls such controllers. Give Home Assistant its own adapter (an ESPHome
+  Bluetooth proxy or a USB dongle) and disable the shared one in **Settings > Devices &
+  services > Bluetooth**.
 
 ## Another program takes the phone's audio
 

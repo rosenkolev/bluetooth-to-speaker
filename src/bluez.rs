@@ -225,6 +225,10 @@ struct Session<'a> {
     adapter: String,
     transports: HashMap<String, Transport>,
     pairing_was_open: bool,
+    /// When each device connected, and how often a paired one dropped at once while the
+    /// pairing window was open (it forgot us: the pairing is stale).
+    connected_at: HashMap<String, std::time::Instant>,
+    quick_drops: HashMap<String, u32>,
     /// Connected device addresses, oldest first.
     connected: Vec<String>,
     switched_away: HashMap<String, std::time::Instant>,
@@ -362,6 +366,8 @@ async fn session(app: &Arc<App>, rx: &mut mpsc::UnboundedReceiver<BtCmd>, first:
         adapter,
         transports: HashMap::new(),
         pairing_was_open: false,
+        connected_at: HashMap::new(),
+        quick_drops: HashMap::new(),
         connected: Vec::new(),
         switched_away: HashMap::new(),
         known: Default::default(),
@@ -487,9 +493,13 @@ impl Session<'_> {
                             self.close_pairing().await; // one new phone per window
                         }
                         match changed.get("Connected").and_then(v_bool) {
-                            Some(true) => self.on_device_connected(addr_of(&path)).await,
+                            Some(true) => {
+                                self.connected_at.insert(addr_of(&path), std::time::Instant::now());
+                                self.on_device_connected(addr_of(&path)).await
+                            }
                             Some(false) => {
                                 let addr = addr_of(&path);
+                                self.on_quick_drop(&addr).await;
                                 self.connected.retain(|a| a != &addr);
                                 let was_active =
                                     self.app.status.lock().unwrap().active_device.as_deref() == Some(addr.as_str());
@@ -524,7 +534,8 @@ impl Session<'_> {
                         if let Some(alias) = changed.get("Alias").and_then(v_str) {
                             set_name(self.app, alias);
                         }
-                        if changed.get("Powered").and_then(v_bool) == Some(false) {
+                        // Off while the pairing window opens: our own restart of the adapter.
+                        if changed.get("Powered").and_then(v_bool) == Some(false) && !self.app.pairing_open() {
                             self.app.set_problem(
                                 Problem::new(
                                     "adapter",
@@ -805,8 +816,44 @@ impl Session<'_> {
         }
     }
 
+    /// A paired phone that forgot us connects and drops at once, again and again: its new
+    /// pairing never starts while we keep the old one. Twice in a pairing window: remove ours.
+    async fn on_quick_drop(&mut self, addr: &str) {
+        let quick = self.connected_at.remove(addr).is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        if !quick || !self.app.pairing_open() || !self.known.contains(addr) {
+            return;
+        }
+        let drops = self.quick_drops.entry(addr.to_string()).or_default();
+        *drops += 1;
+        if *drops < 2 {
+            return;
+        }
+        self.quick_drops.remove(addr);
+        log::info!("{addr} drops at once: it forgot this speaker; removing the old pairing so it can pair again");
+        if let Ok(dev) = ObjectPath::try_from(self.device_path(addr)) {
+            if let Err(e) = call(&self.conn, &self.adapter, IF_ADAPTER, "RemoveDevice", &(dev,)).await {
+                log::warn!("remove {addr}: {e}");
+            }
+        }
+        self.refresh_devices().await;
+    }
+
     async fn open_pairing(&mut self) {
         let secs = self.app.cfg().pairing_window_secs;
+        self.quick_drops.clear();
+        // Some controllers (Realtek) stop taking new connections after a while, while they
+        // still look fine. Switching the adapter off and on brings them back. Only when no
+        // phone is connected, so nothing playing is cut.
+        if self.connected.is_empty() {
+            log::info!("pairing: restarting the Bluetooth adapter first");
+            self.app.pairing_until.store(crate::app::now() + secs, Ordering::Relaxed);
+            let _ = set_prop(&self.conn, &self.adapter, IF_ADAPTER, "Powered", Variant::Bool(false)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if let Err(e) = set_prop(&self.conn, &self.adapter, IF_ADAPTER, "Powered", Variant::Bool(true)).await {
+                log::warn!("pairing: switching the adapter on: {e}");
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let _ = set_prop(&self.conn, &self.adapter, IF_ADAPTER, "PairableTimeout", Variant::U32(0)).await;
         let _ = set_prop(&self.conn, &self.adapter, IF_ADAPTER, "DiscoverableTimeout", Variant::U32(secs as u32)).await;
         let _ = set_prop(&self.conn, &self.adapter, IF_ADAPTER, "Pairable", Variant::Bool(true)).await;
