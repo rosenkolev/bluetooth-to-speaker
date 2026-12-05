@@ -27,7 +27,7 @@ over DLNA, and MQTT gives Home Assistant its controls. It runs as one small cont
 - **MQTT.** On by default: Home Assistant finds the speaker by itself, with controls for
   pairing, phones, outputs, volumes and settings. Without a broker the web UI says so, and
   everything else works.
-- **TV and receiver (HDMI-CEC).** With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec)
+- **TV and receiver (HDMI-CEC).** With [hdmi-cec](https://github.com/rosenkolev/hdmi-cec)
   on the same MQTT broker, the receiver turns on when a phone connects or plays and goes back
   to how it was when it stops. TV remote keys control playback, TV volume keys the volume.
 - **Web UI** for everything, on port 8780.
@@ -74,16 +74,15 @@ A commented version is in [deploy/compose.yaml](deploy/compose.yaml).
 Or add `https://github.com/rosenkolev/bluetooth-to-speaker` in
 **Settings > Add-ons > Add-on store > ⋮ > Repositories**, then install **Bluetooth to Speaker**.
 
-### CasaOS, Docker Apps
+### Docker Apps
 
-In the app store [rosenkolev/app-store](https://github.com/rosenkolev/app-store):
+In the app store [rosenkolev/docker-apps-store](https://github.com/rosenkolev/docker-apps-store):
+in Home Assistant, **Settings > Devices & services > Docker Apps > Add app store repository**,
+`https://github.com/rosenkolev/docker-apps-store`, format **Docker Apps**.
 
-- **CasaOS:** **App Store > More apps > Add source**, `https://github.com/rosenkolev/app-store/archive/refs/heads/main.zip`
-- **Docker Apps** (Home Assistant): add the app store repository `https://github.com/rosenkolev/app-store`, format CasaOS
+## With hdmi-cec on the same host
 
-## With bluetooth-to-hdmi-cec on the same host
-
-[bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) controls the TV
+[hdmi-cec](https://github.com/rosenkolev/hdmi-cec) controls the TV
 and receiver. Both apps use the host's Bluetooth adapter, so phones see one device for audio
 and keys.
 

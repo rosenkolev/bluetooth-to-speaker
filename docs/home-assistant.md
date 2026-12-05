@@ -198,7 +198,7 @@ actions:
 
 ## Linked devices (TV and receiver)
 
-With [bluetooth-to-hdmi-cec](https://github.com/rosenkolev/bluetooth-to-hdmi-cec) on the
+With [hdmi-cec](https://github.com/rosenkolev/hdmi-cec) on the
 same MQTT broker, the web UI shows an **HDMI-CEC** card with one row per HDMI port the
 gateway reports, and one switch each. Switched on:
 
